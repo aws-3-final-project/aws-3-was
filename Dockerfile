@@ -28,7 +28,9 @@ LABEL org.opencontainers.image.source="https://github.com/aws-3-final-project/aw
 
 # tzdata: OS 레벨(date, 로그 수집기 등)에서도 TZ=Asia/Seoul 적용
 # 숫자 UID/GID 고정: K8s runAsNonRoot 검증 통과용
-RUN apk add --no-cache tzdata \
+# apk upgrade: 베이스 이미지 갱신 전에도 Alpine 패키지 보안 패치 반영 (Trivy CRITICAL 차단 방지)
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tzdata \
  && addgroup -S -g 10001 petclinic \
  && adduser -S -u 10001 -G petclinic petclinic
 WORKDIR /app
