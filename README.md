@@ -110,99 +110,33 @@ SPRING_PROFILES_ACTIVE=mysql SPRING_DATASOURCE_URL=jdbc:mysql://<DB 엔드포인
 - 그래서 앱 DB 계정에는 데이터 권한(`SELECT, INSERT, UPDATE, DELETE`)에 더해 `CREATE, ALTER, INDEX, REFERENCES` 권한이 필요합니다.
 - 샘플 데이터(`db/mysql/data.sql`)는 자동으로 넣지 않습니다(`spring.sql.init.mode=never`). 빈 DB에 처음 한 번만 넣으려면 `SPRING_SQL_INIT_MODE=always`를 잠깐 주고 기동한 뒤 다시 뺍니다(일반 `INSERT`라 두 번 실행하면 중복 오류).
 
-## 서버(EC2)에 배포
-
-Amazon Linux 2023 기준입니다. 원본 EC2 한 대에서 이 레포를 받아 빌드·설치하고, AMI로 만들어 같은 WAS를 여러 대 띄웁니다. 접속은 SSM Session Manager를 사용합니다.
-
-| 파일 | 역할 |
-| --- | --- |
-| `deploy/build-and-deploy.sh` | git·JDK 설치 → `git pull` → `./gradlew` 빌드 → `setup-was.sh` 실행 |
-| `deploy/setup-was.sh` | Corretto 21 설치, `petclinic` 계정 생성, JAR·시작 스크립트·서비스 설치 후 시작 |
-| `deploy/start.sh` | Parameter Store에서 DB 접속 정보를 읽어 환경 변수로 넘기고 Java 실행 → `/opt/petclinic/start.sh` |
-| `deploy/petclinic.service` | systemd 서비스 → `/etc/systemd/system/` (부팅 시 자동 시작, 비정상 종료 시 10초 뒤 재시작, 시간대 `Asia/Seoul`) |
-
-### DB 접속 정보 (Parameter Store)
-
-DB 접속 정보는 서버 파일에 두지 않고 Systems Manager Parameter Store에 둡니다. `start.sh`가 서비스를 시작할 때마다 읽어 Java 프로세스의 환경 변수로만 넘기므로 디스크와 AMI에 남지 않습니다. 이 방식을 고른 이유는 `start.sh` 주석에 있습니다.
-
-| 파라미터 (모두 SecureString, `alias/aws/ssm`) | 넘겨지는 환경 변수 | 값 |
-| --- | --- | --- |
-| `/petclinic/db/url` | `SPRING_DATASOURCE_URL` | `jdbc:mysql://<RDS 엔드포인트>:3306/petclinic` |
-| `/petclinic/db/username` | `SPRING_DATASOURCE_USERNAME` | 앱 전용 DB 계정 |
-| `/petclinic/db/password` | `SPRING_DATASOURCE_PASSWORD` | 비밀번호 |
-| `/petclinic/db/type` | `SPRING_PROFILES_ACTIVE` | `mysql` |
-
-IAM 권한은 따로 추가하지 않습니다. SSM 접속용으로 WAS 역할에 붙인 AWS 관리형 정책 `AmazonSSMManagedInstanceCore`에 `ssm:GetParameters` 권한이 들어 있고, 기본 키 `alias/aws/ssm`으로 암호화한 값은 `kms:Decrypt` 권한 없이 복호화됩니다. 이 정책은 계정의 모든 파라미터를 읽을 수 있으므로 다른 비밀값을 Parameter Store에 둘 때는 이 점을 고려합니다.
-
-비밀번호를 바꿀 때는 Parameter Store 값을 고친 뒤 `sudo systemctl restart petclinic`(또는 ASG 인스턴스 새로 고침)만 하면 됩니다. AMI는 다시 만들 필요가 없습니다.
-
-라이브러리는 따로 설치하지 않습니다. `./gradlew`가 `build.gradle`에 적힌 라이브러리를 내려받아 실행 가능한 JAR 안에 모두 넣으므로, 서버에는 빌드용 git·JDK와 실행용 Java만 있으면 됩니다.
-
-1. EC2에 SSM Session Manager로 접속해 레포를 받습니다. (EC2에서 인터넷으로 나갈 수 있어야 합니다)
-
-   ```bash
-   sudo dnf install -y git
-   git clone https://github.com/kdt-6-aws-3/middle-project-was.git
-   ```
-
-2. Parameter Store의 DB 접속 정보를 이 서버에서 읽을 수 있는지 확인합니다. 파라미터 이름 4개가 나오고 `InvalidParameters`가 비어 있으면 됩니다.
-
-   ```bash
-   aws ssm get-parameters --region ap-northeast-2 --names /petclinic/db/url /petclinic/db/username /petclinic/db/password /petclinic/db/type --query '{found: Parameters[].Name, missing: InvalidParameters}'
-   ```
-
-3. 빌드·설치 스크립트를 실행합니다. 서비스를 시작하고 헬스 체크가 `UP`이 될 때까지 최대 300초 기다립니다.
-
-   ```bash
-   sudo bash middle-project-was/deploy/build-and-deploy.sh
-   ```
-
-4. `sudo reboot` 뒤에도 자동으로 뜨는지 확인한 다음 AMI를 만듭니다.
-
-- 로그: `journalctl -u petclinic -f`. Parameter Store를 읽지 못하면 원인이 여기에 찍히고, 10초마다 다시 시도합니다.
-- 코드를 고친 뒤에는 푸시하고 3번 명령만 다시 실행하면 됩니다. 바꾼 뒤에는 AMI를 새로 만듭니다.
-- 예전 방식(`/etc/petclinic/petclinic.env`)으로 설치한 서버는 전환 후 `sudo rm -r /etc/petclinic`로 지웁니다. 지우기 전에 만든 AMI와 스냅샷에는 비밀번호가 남아 있습니다.
-- 시간대를 `Asia/Seoul`로 두는 이유: 생일·진료 날짜 검증의 "오늘"이 서버 시간대를 따르는데, EC2 기본값(UTC)이면 한국 시간 00~09시에 하루가 어긋납니다.
-- EC2 IAM 역할에 `AmazonSSMManagedInstanceCore`가 필요합니다. SSM 접속과 Parameter Store 읽기에 함께 쓰입니다. SSH(22) 인바운드는 열지 않습니다.
-
 ## Docker 이미지로 실행 (GHCR)
 
-빌드된 이미지는 조직의 GitHub Container Registry에 있습니다. `linux/amd64`(EC2)와 `linux/arm64`(Apple Silicon) 모두 들어 있어 실행하는 곳에 맞는 이미지가 자동으로 받아집니다.
+빌드된 이미지는 조직의 GitHub Container Registry(Public)에 있습니다. EKS 노드에 맞춰 `linux/amd64`만 빌드합니다. Apple Silicon Mac에서는 `--platform linux/amd64`로 에뮬레이션 실행됩니다.
 
 | 항목 | 값 |
 | --- | --- |
-| 이미지 | `ghcr.io/kdt-6-aws-3/container-project-was` |
-| 태그 | `0.0.2` (시맨틱 버전) |
-| 패키지 페이지 | <https://github.com/orgs/kdt-6-aws-3/packages/container/package/container-project-was> |
+| 이미지 | `ghcr.io/aws-3-final-project/aws-3-was` |
+| 태그 | 커밋 short SHA 7자리 (예: `a1b2c3d`). 현재 배포 중인 태그는 `aws-3-deploy`의 `apps/was/values-eks.yaml`의 `image.tag` |
+| 패키지 페이지 | <https://github.com/orgs/aws-3-final-project/packages/container/package/aws-3-was> |
 | 컨테이너 포트 | 8080 (헬스 체크 `/actuator/health`) |
 | 실행 계정 | 비root `petclinic` |
 
 ### 1. 레지스트리 로그인
 
-패키지가 private이라 받기 전에 한 번 로그인합니다. 비밀번호 자리에는 GitHub 비밀번호가 아니라 `read:packages` 권한이 있는 Personal access token(classic)을 넣습니다.
-
-```bash
-docker login ghcr.io -u <GitHub 사용자명>
-```
-
-`gh` CLI를 쓰면 토큰을 복사하지 않아도 됩니다.
-
-```bash
-gh auth login --scopes read:packages
-gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
-```
+패키지가 Public이라 로그인 없이 받을 수 있습니다.
 
 ### 2. 받기와 실행
 
 ```bash
-docker pull ghcr.io/kdt-6-aws-3/container-project-was:0.0.2
+docker pull --platform linux/amd64 ghcr.io/aws-3-final-project/aws-3-was:<태그>
 ```
 
 접속 정보는 이미지에 들어 있지 않으므로 환경 변수로 넘깁니다. [.env.example](.env.example)을 `.env`로 복사해 값을 채운 뒤 실행합니다. `.env`는 커밋하지 않습니다.
 
 ```bash
 cp .env.example .env
-docker run -d --name petclinic-was -p 8080:8080 --env-file .env ghcr.io/kdt-6-aws-3/container-project-was:0.0.2
+docker run -d --name petclinic-was --platform linux/amd64 -p 8080:8080 --env-file .env ghcr.io/aws-3-final-project/aws-3-was:<태그>
 ```
 
 | 환경 변수 | 설명 | 이미지 기본값 |
@@ -219,7 +153,7 @@ docker run -d --name petclinic-was -p 8080:8080 --env-file .env ghcr.io/kdt-6-aw
 DB 없이 API만 확인하려면 H2로 띄웁니다.
 
 ```bash
-docker run --rm -p 8080:8080 -e SPRING_PROFILES_ACTIVE=default ghcr.io/kdt-6-aws-3/container-project-was:0.0.2
+docker run --rm --platform linux/amd64 -p 8080:8080 -e SPRING_PROFILES_ACTIVE=default ghcr.io/aws-3-final-project/aws-3-was:<태그>
 ```
 
 ### 3. 확인
@@ -233,17 +167,14 @@ docker logs -f petclinic-was
 - 로그는 한 줄에 JSON 하나(`timestamp`, `level`, `service`, `env`, `traceId`, `requestId` 등)로 출력됩니다.
 - 요청 헤더 `X-Trace-Id`를 보내면 그 값을, 없으면 새로 만든 값을 로그와 응답 헤더 `X-Trace-Id`·`X-Request-Id`에 남깁니다.
 
-### 새 버전 올리기
+### 새 버전 올리기 (CI/CD)
 
-이미지는 저장소의 `Dockerfile`로 빌드합니다. 새 버전은 Dockerfile의 `VERSION`을 올린 뒤 푸시합니다(`write:packages` 권한 필요).
+이미지는 GitHub Actions(`.github/workflows/ci.yaml`)가 올립니다. 직접 push하지 않습니다.
 
-```bash
-docker buildx build --platform linux/amd64,linux/arm64 \
-  --build-arg VERSION=<버전> \
-  -t ghcr.io/kdt-6-aws-3/container-project-was:<버전> --push .
-```
-
-버전은 시맨틱 버전(`MAJOR.MINOR.PATCH`)을 따릅니다. 이미 올린 태그는 덮어쓰지 않고 새 번호를 씁니다.
+1. `dev`/`main` 대상 PR: 이미지 빌드 → Trivy 검사(CRITICAL 취약점이 있으면 실패)만 하고 push하지 않습니다.
+2. `main`에 push(머지): 같은 검사를 통과하면 `GITHUB_TOKEN`(`packages: write`)으로 GHCR에 `<커밋 short SHA>` 태그로 push합니다.
+3. CI가 `aws-3-deploy`의 `apps/was/values-eks.yaml`의 `image.repository`·`image.tag`를 새 값으로 커밋합니다.
+4. ArgoCD가 배포 저장소 변경을 감지해 EKS에 rolling update합니다.
 
 ## 원본 프로젝트
 

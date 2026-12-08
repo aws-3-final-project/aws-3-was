@@ -24,7 +24,6 @@ out/
 .DS_Store
 
 # 이미지에 필요 없는 파일
-deploy/
 README.md
 LICENSE.txt
 Dockerfile

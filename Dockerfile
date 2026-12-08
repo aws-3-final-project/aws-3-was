@@ -22,9 +22,9 @@ RUN --mount=type=cache,target=/root/.gradle \
 FROM eclipse-temurin:21-jre-alpine
 ARG VERSION
 
-LABEL org.opencontainers.image.source="https://github.com/kdt-6-aws-3/container-project-was" \
+LABEL org.opencontainers.image.source="https://github.com/aws-3-final-project/aws-3-was" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.title="container-project-was"
+      org.opencontainers.image.title="aws-3-was"
 
 # tzdata: OS 레벨(date, 로그 수집기 등)에서도 TZ=Asia/Seoul 적용
 # 숫자 UID/GID 고정: K8s runAsNonRoot 검증 통과용

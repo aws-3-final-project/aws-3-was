@@ -1,22 +1,24 @@
 name: ci
 
-# CI: 이미지 빌드 → 취약점 검사 → ECR push → 배포 저장소(aws-3-deploy)의 이미지 태그 갱신
+# CI: 이미지 빌드 → 취약점 검사 → GHCR push → 배포 저장소(aws-3-deploy)의 이미지 태그 갱신
 # CD는 ArgoCD가 배포 저장소 변경을 감지해서 EKS에 반영한다 (이 워크플로는 클러스터에 접근하지 않음)
 #
-#   PR (dev, main)  : 빌드 + Trivy 검사만 (push · AWS 인증 없음)
-#   push (main)     : 빌드 + Trivy 검사 → ECR push → values-eks.yaml image.tag 커밋
+#   PR (dev, main)  : 빌드 + Trivy 검사만 (push 없음)
+#   push (main)     : 빌드 + Trivy 검사 → GHCR push → values-eks.yaml image.tag 커밋
+#
+# 이미지: ghcr.io/<owner>/<repo> = ghcr.io/aws-3-final-project/aws-3-was
+#   GITHUB_TOKEN(packages: write)으로 push 한다. 패키지는 이 저장소에 자동 연결된다
+#   EKS 가 자격 증명 없이 받도록 패키지는 Public 으로 둔다 (처음 push 뒤 Package settings 에서 변경)
 #
 # 필요한 설정 (Settings > Secrets and variables > Actions)
-#   vars.AWS_ROLE_ARN          ECR push 용 IAM Role (GitHub OIDC 신뢰, sub = repo:aws-3-final-project/aws-3-was:ref:refs/heads/main)
-#   vars.ECR_REPOSITORY        ECR 저장소 이름 (예: kdt6-aws3-final/was)
 #   secrets.DEPLOY_REPO_SSH_KEY aws-3-deploy 의 Deploy key(쓰기 허용) 개인 키 (web · was 가 같은 저장소에 쓴다)
 on:
   pull_request:
     branches: [dev, main]
-    paths-ignore: ["**.md", "deploy/**"]
+    paths-ignore: ["**.md"]
   push:
     branches: [main]
-    paths-ignore: ["**.md", "deploy/**"]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 # PR 은 새 커밋이 오면 이전 실행 취소, main 은 순서대로 하나씩 (태그 커밋 순서 보장)
@@ -27,9 +29,8 @@ concurrency:
 permissions: {}
 
 env:
-  AWS_REGION: ap-northeast-2
   DEPLOY_REPO: aws-3-final-project/aws-3-deploy
-  VALUES_FILE: app/aws-3-deploy-was/values-eks.yaml
+  VALUES_FILE: apps/was/values-eks.yaml
 
 jobs:
   build:
@@ -37,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # AWS OIDC (push 일 때만 사용)
+      packages: write # GHCR push (push 일 때만 사용)
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       image-repository: ${{ steps.push.outputs.image-repository }}
@@ -79,22 +80,15 @@ jobs:
           format: table
 
       - if: github.event_name != 'pull_request'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - if: github.event_name != 'pull_request'
-        id: ecr
-        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
-
-      - if: github.event_name != 'pull_request'
         id: push
-        name: push to ECR
+        name: push to GHCR
         env:
-          REPO: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # GHCR 이름은 소문자만 허용
+          REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
           IMAGE="$REPO:$TAG"
           docker tag "local/was:$TAG" "$IMAGE"
           docker push "$IMAGE"
@@ -122,7 +116,8 @@ jobs:
           SRC_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
         run: |
           # yq(mikefarah) 는 ubuntu runner 에 기본 설치. 주석은 유지된다
-          yq -i '.image.repository = strenv(REPO) | .image.tag = strenv(TAG)' "$VALUES_FILE"
+          # tag 는 항상 따옴표로 쓴다: 숫자처럼 보이는 SHA(1234567, 1e10000)가 숫자로 읽히지 않게
+          yq -i '.image.repository = strenv(REPO) | .image.tag = strenv(TAG) | .image.tag style="double"' "$VALUES_FILE"
           git diff --quiet && { echo "변경 없음"; exit 0; }
 
           git config user.name  "github-actions[bot]"
