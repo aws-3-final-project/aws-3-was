@@ -1,0 +1,139 @@
+name: ci
+
+# CI: 이미지 빌드 → 취약점 검사 → ECR push → 배포 저장소(aws-3-deploy)의 이미지 태그 갱신
+# CD는 ArgoCD가 배포 저장소 변경을 감지해서 EKS에 반영한다 (이 워크플로는 클러스터에 접근하지 않음)
+#
+#   PR (dev, main)  : 빌드 + Trivy 검사만 (push · AWS 인증 없음)
+#   push (main)     : 빌드 + Trivy 검사 → ECR push → values-eks.yaml image.tag 커밋
+#
+# 필요한 설정 (Settings > Secrets and variables > Actions)
+#   vars.AWS_ROLE_ARN          ECR push 용 IAM Role (GitHub OIDC 신뢰, sub = repo:aws-3-final-project/aws-3-was:ref:refs/heads/main)
+#   vars.ECR_REPOSITORY        ECR 저장소 이름 (예: kdt6-aws3-final/was)
+#   secrets.DEPLOY_REPO_SSH_KEY aws-3-deploy 의 Deploy key(쓰기 허용) 개인 키 (web · was 가 같은 저장소에 쓴다)
+on:
+  pull_request:
+    branches: [dev, main]
+    paths-ignore: ["**.md", "deploy/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "deploy/**"]
+  workflow_dispatch:
+
+# PR 은 새 커밋이 오면 이전 실행 취소, main 은 순서대로 하나씩 (태그 커밋 순서 보장)
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+env:
+  AWS_REGION: ap-northeast-2
+  DEPLOY_REPO: aws-3-final-project/aws-3-deploy
+  VALUES_FILE: app/aws-3-deploy-was/values-eks.yaml
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # AWS OIDC (push 일 때만 사용)
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      image-repository: ${{ steps.push.outputs.image-repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # 태그 = 커밋 short SHA (불변 태그, 어떤 커밋이 떠 있는지 바로 추적 가능)
+      - id: meta
+        run: |
+          echo "tag=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # EKS 노드가 linux/amd64 라 CI 는 amd64 만 빌드한다 (arm64 는 QEMU 로 Gradle 빌드가 매우 느림)
+      # 검사 전에는 push 하지 않도록 로컬 docker 에 load 만 한다
+      - name: docker build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: local/was:${{ steps.meta.outputs.tag }}
+          build-args: VERSION=${{ steps.meta.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # CRITICAL 취약점(수정 버전이 있는 것)이 있으면 실패 → push · 배포 안 됨
+      - name: trivy scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: local/was:${{ steps.meta.outputs.tag }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - if: github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - if: github.event_name != 'pull_request'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - if: github.event_name != 'pull_request'
+        id: push
+        name: push to ECR
+        env:
+          REPO: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          IMAGE="$REPO:$TAG"
+          docker tag "local/was:$TAG" "$IMAGE"
+          docker push "$IMAGE"
+          echo "image-repository=$REPO" >> "$GITHUB_OUTPUT"
+          echo "### pushed \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # 배포 저장소의 image.tag 를 바꾸면 ArgoCD 가 감지해서 rolling update 한다
+  update-manifest:
+    name: update manifest
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions: {} # 다른 저장소에는 Deploy key 로만 쓴다
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.DEPLOY_REPO }}
+          ref: main
+          ssh-key: ${{ secrets.DEPLOY_REPO_SSH_KEY }}
+
+      - name: bump image tag
+        env:
+          REPO: ${{ needs.build.outputs.image-repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SRC_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        run: |
+          # yq(mikefarah) 는 ubuntu runner 에 기본 설치. 주석은 유지된다
+          yq -i '.image.repository = strenv(REPO) | .image.tag = strenv(TAG)' "$VALUES_FILE"
+          git diff --quiet && { echo "변경 없음"; exit 0; }
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(was): image tag $TAG" -m "source: $SRC_URL"
+
+          # 다른 CI(web · was)의 태그 커밋과 동시에 push 할 때를 대비해 rebase 후 재시도
+          # 마지막 rebase 뒤에도 push 를 한 번 더 시도한다 (push 최대 4번)
+          for i in 1 2 3 4; do
+            git push origin HEAD:main && exit 0
+            [ "$i" -eq 4 ] && break
+            sleep $((i * 3)); git pull --rebase origin main
+          done
+          exit 1
