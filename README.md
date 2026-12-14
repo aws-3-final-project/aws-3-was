@@ -110,33 +110,39 @@ SPRING_PROFILES_ACTIVE=mysql SPRING_DATASOURCE_URL=jdbc:mysql://<DB 엔드포인
 - 그래서 앱 DB 계정에는 데이터 권한(`SELECT, INSERT, UPDATE, DELETE`)에 더해 `CREATE, ALTER, INDEX, REFERENCES` 권한이 필요합니다.
 - 샘플 데이터(`db/mysql/data.sql`)는 자동으로 넣지 않습니다(`spring.sql.init.mode=never`). 빈 DB에 처음 한 번만 넣으려면 `SPRING_SQL_INIT_MODE=always`를 잠깐 주고 기동한 뒤 다시 뺍니다(일반 `INSERT`라 두 번 실행하면 중복 오류).
 
-## Docker 이미지로 실행 (GHCR)
+## Docker 이미지로 실행 (ECR)
 
-빌드된 이미지는 조직의 GitHub Container Registry(Public)에 있습니다. EKS 노드에 맞춰 `linux/amd64`만 빌드합니다. Apple Silicon Mac에서는 `--platform linux/amd64`로 에뮬레이션 실행됩니다.
+빌드된 이미지는 Amazon ECR에 있습니다. EKS 노드에 맞춰 `linux/amd64`만 빌드합니다. Apple Silicon Mac에서는 `--platform linux/amd64`로 에뮬레이션 실행됩니다.
 
 | 항목 | 값 |
 | --- | --- |
-| 이미지 | `ghcr.io/aws-3-final-project/aws-3-was` |
+| 이미지 | `852138520988.dkr.ecr.ap-northeast-2.amazonaws.com/aws-3-was` |
 | 태그 | 커밋 short SHA 7자리 (예: `a1b2c3d`). 현재 배포 중인 태그는 `aws-3-deploy`의 `apps/was/values-eks.yaml`의 `image.tag` |
-| 패키지 페이지 | <https://github.com/orgs/aws-3-final-project/packages/container/package/aws-3-was> |
 | 컨테이너 포트 | 8080 (헬스 체크 `/actuator/health`) |
 | 실행 계정 | 비root `petclinic` |
 
 ### 1. 레지스트리 로그인
 
-패키지가 Public이라 로그인 없이 받을 수 있습니다.
+이미지는 팀 AWS 계정의 ECR(비공개)에 있습니다. 팀 계정에서 ECR을 읽을 수 있는 권한이 필요하고, 로그인은 12시간 동안 유지됩니다.
+
+```bash
+aws login
+aws ecr get-login-password --region ap-northeast-2 | docker login --username AWS --password-stdin 852138520988.dkr.ecr.ap-northeast-2.amazonaws.com
+```
+
+권한이 없으면 이 저장소에서 직접 빌드합니다: `docker build -t petclinic-was .`
 
 ### 2. 받기와 실행
 
 ```bash
-docker pull --platform linux/amd64 ghcr.io/aws-3-final-project/aws-3-was:<태그>
+docker pull --platform linux/amd64 852138520988.dkr.ecr.ap-northeast-2.amazonaws.com/aws-3-was:<태그>
 ```
 
 접속 정보는 이미지에 들어 있지 않으므로 환경 변수로 넘깁니다. [.env.example](.env.example)을 `.env`로 복사해 값을 채운 뒤 실행합니다. `.env`는 커밋하지 않습니다.
 
 ```bash
 cp .env.example .env
-docker run -d --name petclinic-was --platform linux/amd64 -p 8080:8080 --env-file .env ghcr.io/aws-3-final-project/aws-3-was:<태그>
+docker run -d --name petclinic-was --platform linux/amd64 -p 8080:8080 --env-file .env 852138520988.dkr.ecr.ap-northeast-2.amazonaws.com/aws-3-was:<태그>
 ```
 
 | 환경 변수 | 설명 | 이미지 기본값 |
@@ -153,7 +159,7 @@ docker run -d --name petclinic-was --platform linux/amd64 -p 8080:8080 --env-fil
 DB 없이 API만 확인하려면 H2로 띄웁니다.
 
 ```bash
-docker run --rm --platform linux/amd64 -p 8080:8080 -e SPRING_PROFILES_ACTIVE=default ghcr.io/aws-3-final-project/aws-3-was:<태그>
+docker run --rm --platform linux/amd64 -p 8080:8080 -e SPRING_PROFILES_ACTIVE=default 852138520988.dkr.ecr.ap-northeast-2.amazonaws.com/aws-3-was:<태그>
 ```
 
 ### 3. 확인
@@ -172,7 +178,7 @@ docker logs -f petclinic-was
 이미지는 GitHub Actions(`.github/workflows/ci.yaml`)가 올립니다. 직접 push하지 않습니다.
 
 1. `dev`/`main` 대상 PR: 이미지 빌드 → Trivy 검사(CRITICAL 취약점이 있으면 실패)만 하고 push하지 않습니다.
-2. `main`에 push(머지): 같은 검사를 통과하면 `GITHUB_TOKEN`(`packages: write`)으로 GHCR에 `<커밋 short SHA>` 태그로 push합니다.
+2. `main`에 push(머지): 같은 검사를 통과하면 GitHub OIDC로 받은 push Role로 ECR에 `<커밋 short SHA>` 태그로 push합니다. 같은 태그가 이미 있으면 push를 건너뜁니다.
 3. CI가 `aws-3-deploy`의 `apps/was/values-eks.yaml`의 `image.repository`·`image.tag`를 새 값으로 커밋합니다.
 4. ArgoCD가 배포 저장소 변경을 감지해 EKS에 rolling update합니다.
 
