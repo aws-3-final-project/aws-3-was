@@ -60,13 +60,13 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler(DataIntegrityViolationException.class)
 	ProblemDetail handleConflict(DataIntegrityViolationException ex) {
-		logger.warn("Request rejected by a database constraint: {}", ex.getMostSpecificCause().getMessage());
+		logger.warn("Request rejected by a database constraint");
 		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The request conflicts with existing data");
 	}
 
 	@ExceptionHandler(Exception.class)
 	ProblemDetail handleUnexpected(Exception ex) {
-		logger.error("Unexpected error while handling an API request", ex);
+		logger.error("Unexpected API error: {}", ex.getClass().getName());
 		return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error");
 	}
 

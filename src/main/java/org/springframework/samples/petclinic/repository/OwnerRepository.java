@@ -1,12 +1,10 @@
 package org.springframework.samples.petclinic.repository;
 
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.samples.petclinic.entity.Owner;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
 
-public interface OwnerRepository extends JpaRepository<Owner, Integer> {
+public interface OwnerRepository extends JpaRepository<Owner, Long> {
 
-	Page<Owner> findByNameStartingWithIgnoreCase(String name, Pageable pageable);
-
+	Optional<Owner> findByUserId(Long userId);
 }
