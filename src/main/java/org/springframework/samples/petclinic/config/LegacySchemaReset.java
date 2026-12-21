@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(name = "spring.jpa.hibernate.ddl-auto", havingValue = "update")
 class LegacySchemaReset implements HibernatePropertiesCustomizer {
-	private static final List<String> TABLES = List.of("medical_records", "appointments", "vet_specialties",
+	private static final List<String> TABLES = List.of("medical_records", "appointments", "visits", "vet_specialties",
 			"pets", "vets", "owners", "types", "specialties", "users", "hospitals", "hospital_applications");
 
 	private final JdbcTemplate jdbc;
