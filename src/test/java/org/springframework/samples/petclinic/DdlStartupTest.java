@@ -33,6 +33,13 @@ class DdlStartupTest extends MySqlTest {
 				.hasStackTraceContaining("Refusing legacy schema reset: non-empty table hospitals");
 	}
 
+	@Test
+	void refusesToResetNonEmptyLegacyVisits() {
+		assertThatThrownBy(() -> start("vitapet?TC_INITSCRIPT=db/mysql/legacy.sql&useSSL=false",
+				"INSERT IGNORE INTO visits (id) VALUES (1)"))
+				.hasStackTraceContaining("Refusing legacy schema reset: non-empty table visits");
+	}
+
 	private void start(String database, String initSql) {
 		try (var ignored = new SpringApplicationBuilder(PetClinicApplication.class)
 				.profiles("test").registerShutdownHook(false).run(
