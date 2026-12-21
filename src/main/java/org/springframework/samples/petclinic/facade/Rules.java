@@ -3,6 +3,7 @@ package org.springframework.samples.petclinic.facade;
 import org.springframework.http.HttpStatus;
 import org.springframework.samples.petclinic.entity.*;
 import org.springframework.samples.petclinic.service.AppointmentService;
+import org.springframework.samples.petclinic.service.OwnerService;
 import org.springframework.samples.petclinic.service.PetService;
 import java.time.LocalDateTime;
 import org.springframework.samples.petclinic.security.CurrentUser;
@@ -42,5 +43,19 @@ final class Rules {
 			LocalDateTime time, Long excludeId) {
 		pets.lockSchedule(pet.getId());
 		appointments.checkSlot(pet.getId(), vet.getId(), time, excludeId);
+	}
+
+	static Owner ownedProfile(OwnerService owners, CurrentUser actor) {
+		actor.require(UserRole.CUSTOMER);
+		Owner owner = owners.findByUserId(actor.userId());
+		scope(owner.getUser().getId(), actor.userId());
+		return owner;
+	}
+
+	static Pet ownedPet(PetService pets, CurrentUser actor, Long petId) {
+		actor.require(UserRole.CUSTOMER);
+		Pet pet = pets.findByIdAndOwnerUserId(petId, actor.userId());
+		scope(pet.ownerUserId(), actor.userId());
+		return pet;
 	}
 }

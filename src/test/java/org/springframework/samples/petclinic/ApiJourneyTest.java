@@ -30,6 +30,7 @@ class ApiJourneyTest extends MySqlTest {
 	@TestConfiguration
 	static class TestIdentity {
 		@Bean
+		@org.springframework.context.annotation.Primary
 		CurrentUserProvider provider() {
 			return actor::get;
 		}
@@ -127,6 +128,9 @@ class ApiJourneyTest extends MySqlTest {
 				"select id from users where hospital_id=? and role='HOSPITAL_MANAGER'", hospital)),
 				UserRole.HOSPITAL_MANAGER, hospital);
 		actor.set(manager);
+		mvc.perform(get("/api/hospital/profile")).andExpect(jsonPath("$.id").value(hospital));
+		mvc.perform(get("/api/public/hospitals/" + hospital)).andExpect(jsonPath("$.name").value("Happy"));
+		mvc.perform(get("/api/public/hospitals/9999999")).andExpect(status().isNotFound());
 		long vet = create("hospital/vets", """
 				{"credentials":%s,"staff":{"name":"Kim","specialtyIds":[%d]}}
 				""".formatted(credentials("vet"), specialty));
@@ -135,6 +139,9 @@ class ApiJourneyTest extends MySqlTest {
 		mvc.perform(get("/api/public/hospitals/" + hospital + "/vets"))
 				.andExpect(jsonPath("$[0].specialties[0].name").value("surgery"))
 				.andExpect(jsonPath("$[0].user").doesNotExist());
+		mvc.perform(get("/api/public/hospitals?specialtyId=" + specialty + "&name=Hap"))
+				.andExpect(jsonPath("$[0].id").value(hospital));
+		mvc.perform(get("/api/public/hospitals?specialtyId=999999")).andExpect(jsonPath("$").isEmpty());
 		String vetStatus = "/api/hospital/vets/" + vet + "/status";
 		mvc.perform(patch(vetStatus).contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"SUSPENDED\"}"))
 				.andExpect(status().isNoContent());
@@ -153,6 +160,9 @@ class ApiJourneyTest extends MySqlTest {
 		String booking = """
 				{"hospitalId":%d,"petId":%d,"vetId":%d,"scheduledAt":"2099-01-01T09:00:00"}
 				""".formatted(hospital, pet, vet);
+		String slots = "/api/customer/appointments/available-slots?hospitalId=" + hospital + "&vetId=" + vet
+				+ "&petId=" + pet + "&date=2099-01-01";
+		mvc.perform(get(slots)).andExpect(jsonPath("$.length()").value(48));
 		long appointment;
 		try (var pool = Executors.newFixedThreadPool(2)) {
 			CyclicBarrier start = new CyclicBarrier(2);
@@ -174,7 +184,11 @@ class ApiJourneyTest extends MySqlTest {
 		mvc.perform(post("/api/customer/appointments/" + cancelled + "/cancel")).andExpect(status().isNoContent());
 		mvc.perform(get("/api/customer/pets")).andExpect(jsonPath("$[0].name").value("Bori"));
 		mvc.perform(get("/api/customer/appointments")).andExpect(jsonPath("$[0].pet.name").value("Bori"));
+		mvc.perform(get(slots)).andExpect(jsonPath("$.length()").value(47));
+		mvc.perform(get("/api/customer/appointments")).andExpect(jsonPath("$[0].hospitalName").value("Happy"))
+				.andExpect(jsonPath("$[0].vetName").value("Kim"));
 		actor.set(new CurrentUser(999L, UserRole.CUSTOMER, null));
+		mvc.perform(get(slots)).andExpect(status().isNotFound());
 		mvc.perform(get("/api/customer/pets")).andExpect(jsonPath("$").isEmpty());
 		mvc.perform(get("/api/customer/appointments")).andExpect(jsonPath("$").isEmpty());
 		mvc.perform(post("/api/customer/appointments").contentType(MediaType.APPLICATION_JSON).content(booking))
@@ -232,8 +246,11 @@ class ApiJourneyTest extends MySqlTest {
 		String records = "/api/customer/pets/" + pet + "/records";
 		actor.set(new CurrentUser(999L, UserRole.CUSTOMER, null));
 		mvc.perform(get(records)).andExpect(status().isNotFound());
+		actor.set(manager);
+		mvc.perform(get(records)).andExpect(status().isForbidden());
 		actor.set(owner);
-		mvc.perform(get(records)).andExpect(jsonPath("$[0].diagnosis").value("healthy"))
+		mvc.perform(get(records)).andExpect(jsonPath("$[0].hospitalName").value("Happy"))
+				.andExpect(jsonPath("$[0].vetName").value("Kim")).andExpect(jsonPath("$[0].diagnosis").value("healthy"))
 				.andExpect(jsonPath("$[0].prescription").value("rest"));
 		mvc.perform(post("/api/customer/appointments/" + appointment + "/cancel")).andExpect(status().isConflict());
 	}

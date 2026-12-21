@@ -1,5 +1,6 @@
 package org.springframework.samples.petclinic.service;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.samples.petclinic.entity.User;
 import org.springframework.samples.petclinic.repository.UserRepository;
@@ -37,5 +38,13 @@ public class UserService {
 	public User findByIdAndHospitalId(Long id, Long hospitalId) {
 		return repository.findByIdAndHospitalId(id, hospitalId)
 				.orElseThrow(() -> new ResourceNotFoundException("User not found"));
+	}
+
+	public Optional<User> findById(Long id) {
+		return repository.findById(id);
+	}
+
+	public boolean recordActiveLogin(Long id, long version) {
+		return repository.recordActiveLogin(id, version, LocalDateTime.now()) == 1;
 	}
 }

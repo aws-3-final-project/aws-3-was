@@ -20,11 +20,11 @@ public class CustomerRecordFacade {
 	private final FieldCrypto crypto;
 
 	public List<RecordView> list(CurrentUser actor, Long petId) {
-		actor.require(UserRole.CUSTOMER);
-		Pet pet = pets.findByIdAndOwnerUserId(petId, actor.userId());
-		Rules.scope(pet.ownerUserId(), actor.userId());
+		Rules.ownedPet(pets, actor, petId);
 		return records.findByAppointmentPetIdAndAppointmentPetOwnerUserIdOrderByRecordedAtDesc(petId, actor.userId())
-				.stream().map(r -> new RecordView(r.getAppointment().getId(), r.getVet().getId(),
+				.stream().map(r -> new RecordView(r.getAppointment().getId(),
+						r.getAppointment().getHospital().getId(), r.getAppointment().getHospital().getName(),
+						r.getVet().getId(), r.getVet().getName(),
 						crypto.decrypt("records.diagnosis", r.getDiagnosisEncrypted()),
 						r.getPrescriptionEncrypted() == null ? null :
 								crypto.decrypt("records.prescription", r.getPrescriptionEncrypted()),

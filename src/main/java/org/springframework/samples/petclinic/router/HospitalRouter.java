@@ -67,4 +67,9 @@ public class HospitalRouter {
 			@Valid @RequestBody Status input) {
 		hospitalStaff.changeStatus(actor, id, input);
 	}
+
+	@GetMapping("/profile")
+	public HospitalView getProfile(@RequestAttribute("actor") CurrentUser actor) {
+		return hospitalProfile.get(actor);
+	}
 }

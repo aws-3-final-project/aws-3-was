@@ -17,8 +17,8 @@ public class HospitalService {
 				.orElseThrow(() -> new ResourceNotFoundException("Hospital not found"));
 	}
 
-	public List<Hospital> findByNameContainingOrderByName(String name) {
-		return repository.findByNameContainingOrderByName(name);
+	public List<Hospital> search(String name, Long specialtyId) {
+		return repository.search(name, specialtyId);
 	}
 
 	public Hospital save(Hospital entity) {

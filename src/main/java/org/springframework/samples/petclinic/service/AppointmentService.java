@@ -1,6 +1,9 @@
 package org.springframework.samples.petclinic.service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.stream.IntStream;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 import org.springframework.samples.petclinic.exception.ApiValidationException;
@@ -58,5 +61,13 @@ public class AppointmentService {
 		if (repository.occupied(petId, vetId, time, excludeId)) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "Appointment slot unavailable");
 		}
+	}
+
+	public List<LocalDateTime> availableSlots(Long petId, Long vetId, LocalDate date) {
+		LocalDateTime start = date.atStartOfDay();
+		LocalDateTime now = LocalDateTime.now();
+		var busy = new HashSet<>(repository.occupiedTimes(petId, vetId, start, start.plusDays(1)));
+		return IntStream.range(0, 48).mapToObj(i -> start.plusMinutes(i * 30L))
+				.filter(time -> time.isAfter(now) && !busy.contains(time)).toList();
 	}
 }

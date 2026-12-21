@@ -1,5 +1,6 @@
 package org.springframework.samples.petclinic.facade;
 
+import org.springframework.samples.petclinic.security.SessionIdentity;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +24,7 @@ public class HospitalStaffFacade {
 	private final VetService vets;
 	private final SpecialtyService specialties;
 	private final PasswordEncoder passwords;
+	private final SessionIdentity session;
 
 	public List<VetView> list(CurrentUser actor) {
 		actor.require(UserRole.HOSPITAL_MANAGER);
@@ -69,6 +71,9 @@ public class HospitalStaffFacade {
 		Rules.require(user.getRole() == UserRole.VET && user.getStatus() != UserStatus.WITHDRAWN);
 		Rules.scope(user.getHospital().getId(), actor.hospitalId());
 		Rules.require(input.status() != UserStatus.WITHDRAWN);
-		user.changeStatus(input.status());
+		long previousVersion = user.getSessionVersion();
+		if (user.changeStatus(input.status())) {
+			session.revokeAfterCommit(user.getId(), previousVersion);
+		}
 	}
 }

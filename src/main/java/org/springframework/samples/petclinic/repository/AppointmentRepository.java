@@ -37,4 +37,11 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 			and (:excludeId is null or a.id <> :excludeId)
 			""")
 	boolean occupied(Long petId, Long vetId, LocalDateTime time, Long excludeId);
+
+	@Query("""
+			select a.scheduledAt from Appointment a
+			where a.scheduledAt >= :start and a.scheduledAt < :end and a.status <> CANCELLED
+			and (a.pet.id = :petId or a.vet.id = :vetId)
+			""")
+	List<LocalDateTime> occupiedTimes(Long petId, Long vetId, LocalDateTime start, LocalDateTime end);
 }

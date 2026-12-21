@@ -29,6 +29,9 @@ public class User extends BaseEntity {
 	@Column(name = "status", nullable = false)
 	private UserStatus status = UserStatus.ACTIVE;
 
+	@Column(name = "session_version", nullable = false)
+	private long sessionVersion;
+
 	@Column(name = "created_at", nullable = false, insertable = false, updatable = false)
 	private LocalDateTime createdAt;
 
@@ -48,8 +51,13 @@ public class User extends BaseEntity {
 		this.hospital = hospital;
 	}
 
-	public void changeStatus(UserStatus status) {
+	public boolean changeStatus(UserStatus status) {
+		if (this.status == status) {
+			return false;
+		}
 		this.status = status;
+		sessionVersion++;
 		deletedAt = status == UserStatus.WITHDRAWN ? LocalDateTime.now() : null;
+		return true;
 	}
 }

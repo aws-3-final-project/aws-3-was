@@ -2,45 +2,81 @@
 
 동물병원 입점, 반려동물 예약, 진료 기록을 처리하는 모놀리스입니다.
 
-## 구성에서의 역할
+## WEB 요청 경로
 
 ```text
-브라우저 ──▶ 외부 ALB ──▶ WEB (Apache 2.4 + React 빌드 결과)
-                               │  /api/* 만 전달 (mod_proxy_http)
-                               ▼
-                           내부 ALB ──▶ WAS (이 애플리케이션, 포트 8080) ──▶ DB (RDS for MySQL)
+브라우저 → NLB → Envoy Gateway ┬─ /api/** → WAS:8080 → RDS Proxy → MySQL
+                              └─ /       → WEB:8080 (Nginx + React)
 ```
 
-- 화면은 WEB(React)이 담당하고, 이 애플리케이션은 `/api/**` 요청만 처리합니다.
-- 내부 ALB 헬스 체크 경로는 `/actuator/health`입니다.
+Envoy가 경로를 그대로 전달합니다. 브라우저는 같은 출처에서 상대 경로 `/api/...`로 요청합니다.
+WAS의 내부 상태 확인 경로는 `/actuator/health`입니다. Java 21, Spring Boot 4.1.1, Hibernate, MySQL 8.4를 사용합니다.
+하나의 JAR 안에서 Router가 Facade를 호출하고, Facade가 여러 Service의 업무와 트랜잭션을 조합합니다.
 
-### WEB-WAS 연동 설정
+## WEB 인증 연동
 
-연결을 재사용하는 쪽(앞단)이 먼저 끊도록 유휴 시간을 계단식으로 맞춥니다. 어긋나면 이미 닫힌 연결로 요청을 보내 간헐적으로 502가 납니다.
+**Spring Session Data Redis로 로그인 상태와 CSRF 토큰을 공유합니다.** 모든 Pod가 같은 Redis primary와 네임스페이스를 사용하면 로그인한 Pod가 종료되어도 다른 Pod에서 인증할 수 있습니다. JWT와 MySQL 세션 테이블은 사용하지 않습니다.
+기존 로컬 세션과 버전 정보가 없는 Redis 세션은 사용할 수 없으므로 전환 시 한 번 다시 로그인해야 합니다.
 
-| 구간 | 설정 | 값 |
-| --- | --- | --- |
-| Apache → 내부 ALB | `ProxyPass /api http://<내부 ALB DNS>/api ttl=50` + `ProxyPassReverse` | 50초 |
-| 내부 ALB | 유휴 타임아웃 (기본값) | 60초 |
-| 내부 ALB → WAS | `server.tomcat.keep-alive-timeout` (`application.properties`) | 65초 |
+| 항목 | 정책 |
+|---|---|
+| 세션 쿠키 | `VITAPET_SESSION`, Path=/api, HttpOnly, Secure, SameSite=Lax, 비활동 30분 후 만료 |
+| 로컬 HTTP 개발 | 로컬에서만 `VITAPET_COOKIE_SECURE=false` 설정. 프론트 개발 서버에서 /api 프록시 사용 |
+| CSRF | `GET /api/auth/csrf` 응답의 `headerName`과 `token`을 사용. 가입·로그인·입점 신청 등 모든 POST·PUT·PATCH·DELETE에 `X-CSRF-TOKEN` 헤더 필요. URL·폼의 `_csrf`만 보내면 403 |
+| 사용자 | 로그인과 /me는 `{userId, role, hospitalId}`를 반환. ADMIN·CUSTOMER의 hospitalId는 null |
+| 세션 갱신 | 활성 계정의 로그인 시각 갱신이 커밋된 뒤 세션 교체. 다음 변경 요청 전 CSRF 토큰을 새로 조회. 로그아웃 후 이전 쿠키와 토큰 폐기 |
+| 오류 처리 | 미인증·잘못된 자격 증명 401. CSRF 오류·역할 불일치 403. Redis 연결 실패·시간 초과 503. 세션 만료가 의심되면 /me로 확인. 변경 요청은 자동 재전송하지 않음 |
 
-| 항목 | 값 |
-| --- | --- |
-| 대상 그룹 | HTTP 8080, 헬스 체크 `/actuator/health` (성공 코드 200) |
-| 등록 취소 지연 | 30~60초 권장 |
-| WAS 종료 | `server.shutdown=graceful`, 처리 중인 요청을 최대 20초 기다린 뒤 종료 (등록 취소 지연보다 짧게) |
+### 브라우저 예제
 
-## 개발 범위와 인증 경계
+```js
+async function change(path, method, data) {
+  const csrf = await fetch('/api/auth/csrf', { credentials: 'same-origin', cache: 'no-store' });
+  if (!csrf.ok) throw new Error('CSRF 발급 실패');
+  const { headerName, token } = await csrf.json();
+  return fetch('/api' + path, {
+    method, credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', [headerName]: token },
+    body: JSON.stringify(data)
+  });
+}
+const login = await change('/auth/login', 'POST', { loginId, password });
+if (!login.ok) throw new Error('로그인 실패');
+const user = await login.json();
+const me = await fetch('/api/auth/me', { credentials: 'same-origin' });
+// 로그아웃할 때 await change('/auth/logout', 'POST') 호출. 성공 시 204.
+```
 
-Java 21, Spring Boot 4.1.1, Hibernate, MySQL 8.4를 사용하는 단일 Gradle 프로젝트입니다.
-6개 Router가 15개 Facade에 요청을 전달합니다. 업무 트랜잭션과 여러 Service의 조합은 Facade에서 수행합니다.
-10개 Service가 각각 하나의 JPA Repository를 사용합니다. `vet_specialties`는 Vet의 조인 테이블입니다.
+보호 요청마다 계정 상태·역할·병원 소속·세션 버전을 MySQL과 대조합니다. 정지·탈퇴 또는 소속·역할 불일치가 확인되면 세션을 무효화합니다.
+`/verify-credentials`는 기존 비밀번호 검증 전용입니다. 로그인에는 `/login`을 사용하세요.
 
-**Redis 세션은 아직 연결하지 않았습니다.** 기본 실행 시 보호 경로는 401을 반환합니다.
-테스트에서는 `src/test`의 CurrentUserProvider만 사용합니다. 헤더나 요청 본문으로 사용자를 지정할 수 없습니다.
-나중에 CurrentUserProvider 구현체를 Bean으로 등록해 세션에서 사용자 ID, 역할, 병원 ID를 가져옵니다.
-세션 생성·만료·로그아웃, 계정 변경 시 기존 세션 무효화, 쿠키와 CSRF 정책, 최초 관리자 발급은 배포 전 별도 작업입니다.
-비밀번호 검증 성공만으로 접근 권한이 생기지 않습니다. JWT와 갱신 토큰은 사용하지 않습니다.
+### 세션 만료와 로그아웃
+
+- `POST /api/auth/logout`은 현재 쿠키를 공유하는 브라우저 탭만, `POST /api/auth/logout-all`은 로그인한 본인의 모든 브라우저를 로그아웃합니다. 두 요청 모두 CSRF 헤더가 필요하고 성공 시 204입니다. 전체 로그아웃은 사용자 ID를 입력받지 않습니다.
+- 사용자 ID의 문자열을 Spring Session 인덱스에 등록합니다. 관리자와 병원 운영자가 계정 상태를 실제로 변경할 때만 MySQL 트랜잭션 안에서 `users.session_version`을 증가시킵니다. 같은 상태를 다시 저장해도 로그인은 유지됩니다.
+- 커밋 후 변경 전 버전까지의 세션을 정리합니다. 정지와 해제 시 Redis 삭제가 모두 실패해도 이전 버전으로는 인증할 수 없습니다. 이전 쿠키로 접근해도 재로그인한 새 버전이나 변경된 권한의 세션은 유지됩니다. Redis 연결 실패·시간 초과 시 폐기만 한 번 재시도합니다. 503이어도 DB 변경은 이미 커밋됐을 수 있으므로 상태를 먼저 조회하세요.
+- 세션별 비활동 제한은 30분이고 별도 절대 만료는 없습니다. 세션 속성에는 `CurrentUser(userId, role, hospitalId)`, 로그인 시점의 세션 버전, 인덱스용 사용자 ID, CSRF 토큰만 기록합니다. JDK 역직렬화는 허용한 타입으로 제한합니다. 배포 시 호환성이 깨지면 모든 Pod를 새 네임스페이스로 전환해 재로그인을 유도합니다.
+
+### Redis 키 확인
+
+Spring Session 4.1.1의 `RedisIndexedSessionRepository`가 아래 키를 관리합니다. 애플리케이션은 별도 사용자 Set을 만들지 않으며 세션 조회와 삭제에 저장소 API를 사용합니다.
+
+| 키 | 용도 |
+|---|---|
+| `<ns>:sessions:<sid>` | 세션 Hash. 비활동 30분 설정에서 초기 TTL 약 2,100초. 정리용 5분 동안 인증은 거부 |
+| `<ns>:index:org.springframework.session.FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME:<userId>` | 사용자별 세션 ID Set. 로그인 전 CSRF 세션은 제외 |
+| `<ns>:sessions:expires:<sid>` | 세션별 만료 감지 키. 초기 TTL 약 1,800초 |
+| `<ns>:expirations:<minuteEpochMs>` | 분 단위 만료 후보 관리 |
+
+[세션 통합 테스트](src/test/java/org/springframework/samples/petclinic/SessionHttpTest.java)에서 실제 HTTP 요청과 Redis를 사용해 인스턴스 교체, 쿠키 분리, 인덱스 정리, 시간 초과와 복구를 검증합니다.
+
+## 화면용 조회와 권한
+
+- `GET /api/public/hospitals/{id}`와 병원 운영자의 `GET /api/hospital/profile`은 `{id,name,address,phone}`을 반환합니다.
+- `GET /api/public/hospitals?name=서울&specialtyId=1`은 두 조건을 함께 적용합니다. 과목은 해당 과목에 연결된 활성 수의사가 있는 병원으로 제한합니다. 조건은 각각 생략 가능합니다.
+- 고객은 `GET /api/customer/profile`과 `PUT /api/customer/profile`로 본인의 `{name,phone}`만 조회·수정합니다. 로그인 ID·권한·소속은 변경할 수 없습니다.
+- 예약과 진료기록 응답에 `hospitalId`, `hospitalName`, `vetId`, `vetName`을 제공합니다. 이름은 현재 등록된 값입니다. 병원 운영자에게는 예약과 연결된 동물 정보만 제공하고 진단·처방 열람은 허용하지 않습니다.
+- `GET /api/customer/appointments/available-slots?hospitalId=1&vetId=2&petId=3&date=2030-05-10`은 고객 소유 동물과 해당 병원 소속 활성 수의사를 확인한 뒤 `["2030-05-10T09:00:00", ...]` 형식으로 반환합니다. 현재 스키마에 영업시간·휴무 정보가 없어 하루 전체에서 미래 30분 단위의 빈 시간만 계산합니다. 취소 건을 제외하고 수의사 또는 동물의 예약이 있는 시간은 빠집니다. 조회와 예약 사이에 선점되면 409가 발생하므로 다시 조회합니다.
 
 ## API
 
@@ -51,14 +87,14 @@ Java 21, Spring Boot 4.1.1, Hibernate, MySQL 8.4를 사용하는 단일 Gradle �
 
 | 경로 | 기능 |
 |---|---|
-| /auth | POST /signup, POST /verify-credentials (비밀번호·활성 상태 확인만 수행) |
-| /public | GET /hospitals?name=, GET /hospitals/{hospitalId}/vets?name=, GET /specialties, POST /applications |
+| /auth | GET /csrf, POST /login, POST /logout, POST /logout-all, GET /me, POST /signup, POST /verify-credentials (비밀번호·활성 상태 확인만 수행) |
+| /public | GET /hospitals?name=&specialtyId=, GET /hospitals/{id}, GET /hospitals/{hospitalId}/vets?name=, GET /specialties, POST /applications |
 | /admin | GET /applications, POST /applications/{id}/approve 또는 /reject, GET /accounts?after=0 (최대 100명), PATCH /accounts/{id}/status, GET /dashboard |
 | /admin | GET·POST /types, PUT /types/{id}, GET·POST /specialties, PUT /specialties/{id} |
-| /hospital | PUT /profile, GET·POST /vets, PUT /vets/{id}, PATCH /vets/{id}/status (활성·정지) |
+| /hospital | GET·PUT /profile, GET·POST /vets, PUT /vets/{id}, PATCH /vets/{id}/status (활성·정지) |
 | /hospital | GET /appointments, POST /appointments/{id}/approve, PATCH /appointments/{id}/schedule |
-| /customer | GET /types, GET·POST /pets, PUT /pets/{id}, GET /pets/{petId}/records |
-| /customer | GET·POST /appointments, POST /appointments/{id}/cancel |
+| /customer | GET·PUT /profile, GET /types, GET·POST /pets, PUT /pets/{id}, GET /pets/{petId}/records |
+| /customer | GET /appointments/available-slots, GET·POST /appointments, POST /appointments/{id}/cancel |
 | /vet | GET /appointments, POST /appointments/{id}/records |
 
 [요청 DTO](src/main/java/org/springframework/samples/petclinic/dto/Requests.java)와
@@ -73,17 +109,38 @@ Java 21, Spring Boot 4.1.1, Hibernate, MySQL 8.4를 사용하는 단일 Gradle �
 
 ## 테스트와 빌드
 
-Java 21과 Docker가 필요합니다. Testcontainers가 격리된 MySQL 8.4에 [DDL](src/main/resources/db/mysql/vitapet.sql)을 적용합니다.
+Java 21과 Docker가 필요합니다. Testcontainers가 격리된 Redis 7.4와 MySQL 8.4를 기동하고 MySQL에 [DDL](src/main/resources/db/mysql/vitapet.sql)을 적용합니다.
 개발 DB나 운영 DB 연결 정보는 필요하지 않습니다.
 
 ```bash
 ./gradlew clean test bootJar
 ```
 
-## MySQL로 실행
+## Redis와 MySQL로 실행
 
-빈 MySQL 8.4 스키마에 위 DDL을 먼저 적용하세요. 기존 PetClinic DB를 변환하는 스크립트가 아닙니다.
-기존 데이터는 별도 이관해야 하며 Hibernate는 시작할 때 매핑만 검증합니다.
+로컬에서 WAS를 호스트 프로세스로 실행할 때는 다음과 같이 Redis를 띄웁니다.
+
+```bash
+docker run --rm -d --name vitapet-session -p 127.0.0.1:6379:6379 redis:7.4-alpine redis-server --notify-keyspace-events Egx
+```
+
+Redis는 단일 primary 구성을 기준으로 합니다. WAS는 Redis CONFIG 명령을 실행하지 않습니다. 관리형 Redis는 파라미터 그룹에서 `notify-keyspace-events`에 `Egx`를 포함하고 세션 키 및 이벤트 채널에 대한 접근을 WAS로 제한하세요. 키 만료·삭제 이벤트가 누락되면 사용자 인덱스에 오래된 ID가 남을 수 있습니다. 인증은 세션 본문과 만료 시각으로 판단합니다.
+
+| 환경 변수 | 설정 |
+|---|---|
+| SPRING_DATA_REDIS_HOST, SPRING_DATA_REDIS_PORT | 로컬 기본 localhost, 6379. WAS도 컨테이너라면 같은 Docker 네트워크의 Redis 서비스 이름 사용 |
+| SPRING_DATA_REDIS_SSL_ENABLED | 운영은 true. eks 프로필은 기본 true |
+| SPRING_DATA_REDIS_USERNAME, SPRING_DATA_REDIS_PASSWORD | Redis ACL 인증 정보. Secret에서 주입 |
+| VITAPET_SESSION_NAMESPACE | 개발 기본 `vitapet:dev:session`. 운영 예시 `vitapet:prod:session`. eks 프로필에서는 명시 |
+
+EKS 배포 전에 모든 WAS Pod에 Redis 주소와 포트, TLS, 네임스페이스, 인증 정보를 주입하세요. mysql 프로필 단독 배포에도 운영 값이 필요합니다. 연결과 명령 시간 제한은 각각 2초입니다. Redis가 응답하지 않으면 로컬 세션으로 전환하지 않습니다.
+
+### MySQL 초기화
+
+WAS를 처음 실행하기 전에 빈 MySQL 8.4 데이터베이스에 [vitapet.sql](src/main/resources/db/mysql/vitapet.sql)을 한 번 적용하세요. 이 파일에 `users.session_version` 컬럼이 포함되어 있으며 새 계정의 초기 버전은 0입니다. Hibernate는 시작할 때 매핑만 검증합니다.
+
+운영 SQL이나 다른 도구로 계정 상태·역할·병원 소속을 직접 바꾸는 경우 같은 UPDATE에서 `session_version = session_version + 1`을 함께 적용하세요. 버전을 올리지 않고 변경 후 원래 값으로 복원하면 WAS는 그 사이의 변경을 감지할 수 없습니다.
+
 기본 프로필은 mysql이고 EKS에서는 mysql,eks 조합으로 RDS Proxy IAM 연결을 유지합니다.
 
 | 환경 변수 | 용도 |

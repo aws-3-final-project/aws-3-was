@@ -45,7 +45,8 @@ class ScopeTest {
 		when(appointments.findByHospitalIdOrderByScheduledAt(10L)).thenReturn(List.of(booking));
 
 		var staff = new HospitalStaffFacade(mock(UserService.class), vets, mock(SpecialtyService.class),
-				mock(org.springframework.security.crypto.password.PasswordEncoder.class));
+				mock(org.springframework.security.crypto.password.PasswordEncoder.class),
+				mock(org.springframework.samples.petclinic.security.SessionIdentity.class));
 		var bookings = new HospitalAppointmentFacade(appointments, pets);
 		assertThatThrownBy(() -> staff.list(actor)).isInstanceOf(ResourceNotFoundException.class);
 		assertThatThrownBy(() -> bookings.list(actor)).isInstanceOf(ResourceNotFoundException.class);

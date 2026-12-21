@@ -17,8 +17,9 @@ public class PublicRouter {
 	private final HospitalApplicationFacade hospitalApplication;
 
 	@GetMapping("/hospitals")
-	public List<HospitalView> searchHospitals(@RequestParam(defaultValue = "") String name) {
-		return hospitalSearch.search(name);
+	public List<HospitalView> searchHospitals(@RequestParam(defaultValue = "") String name,
+			@RequestParam(required = false) Long specialtyId) {
+		return hospitalSearch.search(name, specialtyId);
 	}
 
 	@GetMapping("/hospitals/{hospitalId}/vets")
@@ -35,5 +36,10 @@ public class PublicRouter {
 	@ResponseStatus(HttpStatus.CREATED)
 	public Id submitHospitalApplication(@Valid @RequestBody Application input) {
 		return hospitalApplication.submit(input);
+	}
+
+	@GetMapping("/hospitals/{id}")
+	public HospitalView hospital(@PathVariable Long id) {
+		return hospitalSearch.detail(id);
 	}
 }

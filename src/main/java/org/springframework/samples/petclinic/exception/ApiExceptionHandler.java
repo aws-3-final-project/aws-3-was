@@ -7,6 +7,9 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.RedisSystemException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -62,6 +65,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	ProblemDetail handleConflict(DataIntegrityViolationException ex) {
 		logger.warn("Request rejected by a database constraint");
 		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The request conflicts with existing data");
+	}
+
+	@ExceptionHandler({RedisConnectionFailureException.class, RedisSystemException.class, QueryTimeoutException.class})
+	ProblemDetail handleUnavailable(Exception ex) {
+		logger.warn("Backend unavailable: {}", ex.getClass().getSimpleName());
+		return ProblemDetail.forStatus(HttpStatus.SERVICE_UNAVAILABLE);
 	}
 
 	@ExceptionHandler(Exception.class)

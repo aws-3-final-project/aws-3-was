@@ -35,19 +35,21 @@ public final class Views {
 		}
 	}
 
-	public record AppointmentView(Long id, Long hospitalId, Long vetId, PetView pet,
+	public record AppointmentView(Long id, Long hospitalId, String hospitalName, Long vetId, String vetName, PetView pet,
 			LocalDateTime scheduledAt, AppointmentStatus status) {
 		public static AppointmentView of(Appointment a) {
 			return of(a, PetView.of(a.getPet()));
 		}
 
 		public static AppointmentView of(Appointment a, PetView pet) {
-			return new AppointmentView(a.getId(), a.getHospital().getId(), a.getVet().getId(),
+			return new AppointmentView(a.getId(), a.getHospital().getId(), a.getHospital().getName(),
+					a.getVet().getId(), a.getVet().getName(),
 					pet, a.getScheduledAt(), a.getStatus());
 		}
 	}
 
-	public record RecordView(Long appointmentId, Long vetId, String diagnosis, String prescription,
+	public record RecordView(Long appointmentId, Long hospitalId, String hospitalName, Long vetId, String vetName,
+			String diagnosis, String prescription,
 			LocalDateTime recordedAt) {}
 
 	public record AccountView(Long id, String loginId, UserRole role, UserStatus status, Long hospitalId) {}

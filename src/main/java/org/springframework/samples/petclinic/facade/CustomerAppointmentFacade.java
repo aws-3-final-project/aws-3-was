@@ -9,6 +9,7 @@ import org.springframework.samples.petclinic.entity.*;
 import org.springframework.samples.petclinic.dto.Requests.*;
 import org.springframework.samples.petclinic.dto.Views.*;
 import java.util.List;
+import java.time.LocalDateTime;
 import org.springframework.samples.petclinic.security.CurrentUser;
 
 @Service
@@ -31,9 +32,7 @@ public class CustomerAppointmentFacade {
 
 	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public Id book(CurrentUser actor, Booking input) {
-		actor.require(UserRole.CUSTOMER);
-		Pet pet = pets.findByIdAndOwnerUserId(input.petId(), actor.userId());
-		Rules.scope(pet.ownerUserId(), actor.userId());
+		Pet pet = Rules.ownedPet(pets, actor, input.petId());
 		Vet vet = vets.lockForBooking(input.vetId(), input.hospitalId());
 		Rules.bookable(vet, input.hospitalId());
 		Hospital hospital = hospitals.findById(input.hospitalId());
@@ -48,5 +47,12 @@ public class CustomerAppointmentFacade {
 		Rules.scope(a.getPet().ownerUserId(), actor.userId());
 		Rules.require(a.isOpen());
 		a.changeStatus(AppointmentStatus.CANCELLED);
+	}
+
+	public List<LocalDateTime> availableSlots(CurrentUser actor, Availability input) {
+		Pet pet = Rules.ownedPet(pets, actor, input.petId());
+		Vet vet = vets.findByIdAndHospitalId(input.vetId(), input.hospitalId());
+		Rules.bookable(vet, input.hospitalId());
+		return appointments.availableSlots(pet.getId(), vet.getId(), input.date());
 	}
 }

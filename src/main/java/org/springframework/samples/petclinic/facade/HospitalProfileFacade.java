@@ -20,4 +20,9 @@ public class HospitalProfileFacade {
 		actor.require(UserRole.HOSPITAL_MANAGER);
 		hospitals.findById(actor.hospitalId()).update(input.name(), input.address(), input.phone());
 	}
+
+	public HospitalView get(CurrentUser actor) {
+		actor.require(UserRole.HOSPITAL_MANAGER);
+		return HospitalView.of(hospitals.findById(actor.hospitalId()));
+	}
 }

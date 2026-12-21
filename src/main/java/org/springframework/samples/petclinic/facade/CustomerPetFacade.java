@@ -34,17 +34,13 @@ public class CustomerPetFacade {
 
 	@Transactional
 	public Id create(CurrentUser actor, PetInput input) {
-		actor.require(UserRole.CUSTOMER);
-		Owner owner = owners.findByUserId(actor.userId());
-		Rules.scope(owner.getUser().getId(), actor.userId());
+		Owner owner = Rules.ownedProfile(owners, actor);
 		return new Id(pets.save(new Pet(owner, types.findById(input.typeId()), input.name(), input.birthDate())).getId());
 	}
 
 	@Transactional
 	public void update(CurrentUser actor, Long id, PetInput input) {
-		actor.require(UserRole.CUSTOMER);
-		Pet pet = pets.findByIdAndOwnerUserId(id, actor.userId());
-		Rules.scope(pet.ownerUserId(), actor.userId());
+		Pet pet = Rules.ownedPet(pets, actor, id);
 		pet.update(types.findById(input.typeId()), input.name(), input.birthDate());
 	}
 }

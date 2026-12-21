@@ -37,4 +37,10 @@ public final class Requests {
 	public record Schedule(@NotNull @Future LocalDateTime scheduledAt) {}
 
 	public record Treatment(@NotBlank @Size(max = 100000) String diagnosis, @Size(max = 100000) String prescription) {}
+
+	public record CustomerProfile(@NotBlank @Size(max = 100) String name,
+			@NotBlank @Pattern(regexp = "[0-9+() -]{1,30}") @Pattern(regexp = ".*[0-9].*") String phone) {}
+
+	public record Availability(@NotNull @Positive Long hospitalId, @NotNull @Positive Long vetId,
+			@NotNull @Positive Long petId, @NotNull @FutureOrPresent LocalDate date) {}
 }

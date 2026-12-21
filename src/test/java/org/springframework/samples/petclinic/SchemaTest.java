@@ -30,7 +30,7 @@ class SchemaTest extends MySqlTest {
 		org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
 				"select count(*) from information_schema.tables where table_schema=database()", Integer.class)).isEqualTo(11);
 		org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
-				"select count(*) from information_schema.columns where table_schema=database()", Integer.class)).isEqualTo(54);
+				"select count(*) from information_schema.columns where table_schema=database()", Integer.class)).isEqualTo(55);
 		org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
 				"select count(*) from information_schema.referential_constraints where constraint_schema=database()",
 				Integer.class)).isEqualTo(14);

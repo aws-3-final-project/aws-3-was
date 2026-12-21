@@ -24,10 +24,16 @@ public class Owner extends BaseEntity {
 	@Column(name = "phone_hash", nullable = false, length = 32)
 	private byte[] phoneHash;
 
-	public Owner(User user, byte[] nameEncrypted, byte[] phoneEncrypted, byte[] phoneHash) {
+	public record EncryptedProfile(byte[] nameEncrypted, byte[] phoneEncrypted, byte[] phoneHash) {}
+
+	public Owner(User user, EncryptedProfile profile) {
 		this.user = user;
-		this.nameEncrypted = nameEncrypted;
-		this.phoneEncrypted = phoneEncrypted;
-		this.phoneHash = phoneHash;
+		updateProfile(profile);
+	}
+
+	public void updateProfile(EncryptedProfile profile) {
+		this.nameEncrypted = profile.nameEncrypted();
+		this.phoneEncrypted = profile.phoneEncrypted();
+		this.phoneHash = profile.phoneHash();
 	}
 }

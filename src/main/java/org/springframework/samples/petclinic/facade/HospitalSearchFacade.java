@@ -17,8 +17,8 @@ public class HospitalSearchFacade {
 	private final VetService vets;
 	private final SpecialtyService specialties;
 
-	public List<HospitalView> search(String name) {
-		return hospitals.findByNameContainingOrderByName(name).stream().map(HospitalView::of).toList();
+	public List<HospitalView> search(String name, Long specialtyId) {
+		return hospitals.search(name, specialtyId).stream().map(HospitalView::of).toList();
 	}
 
 	public List<VetView> staff(Long hospitalId, String name) {
@@ -27,5 +27,9 @@ public class HospitalSearchFacade {
 
 	public List<Item> specialties() {
 		return specialties.findAllByOrderByName().stream().map(s -> new Item(s.getId(), s.getName())).toList();
+	}
+
+	public HospitalView detail(Long id) {
+		return HospitalView.of(hospitals.findById(id));
 	}
 }
