@@ -3,9 +3,15 @@ package org.springframework.samples.petclinic;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.net.HttpCookie;
 import java.net.URI;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.Environment;
@@ -40,7 +46,7 @@ class SessionHttpTest extends MySqlTest {
 	@Autowired JdbcTemplate jdbc;
 	@Autowired FieldCrypto crypto;
 	@Autowired Environment env;
-	@Autowired FindByIndexNameSessionRepository<? extends Session> sessions;
+	@MockitoSpyBean FindByIndexNameSessionRepository<? extends Session> sessions;
 	@Autowired StringRedisTemplate redisKeys;
 	@Autowired AdminAccountFacade admin;
 
@@ -253,11 +259,23 @@ class SessionHttpTest extends MySqlTest {
 		assertThat(sessions.findByPrincipalName(Long.toString(id))).isEmpty();
 	}
 
+	private static AutoCloseable pauseRedis(Duration duration) throws Exception {
+		var pause = redis.execInContainer("redis-cli", "CLIENT", "PAUSE", Long.toString(duration.toMillis()), "ALL");
+		assertThat(pause.getExitCode()).isZero();
+		assertThat(pause.getStdout().trim()).isEqualTo("OK");
+		return () -> {
+			var resume = redis.execInContainer("redis-cli", "CLIENT", "UNPAUSE");
+			assertThat(resume.getExitCode()).isZero();
+			assertThat(resume.getStdout().trim()).isEqualTo("OK");
+		};
+	}
+
 	@Test
 	void redisTimeoutFailsClosedAndRecovers() throws Exception {
 		login("outage-user", true);
-		assertThat(redis.execInContainer("redis-cli", "CLIENT", "PAUSE", "3000", "ALL").getExitCode()).isZero();
-		request("GET", "customer/profile", null, 503);
+		try (var pause = pauseRedis(Duration.ofSeconds(3))) {
+			request("GET", "customer/profile", null, 503);
+		}
 		request("GET", "auth/me", null, 200);
 	}
 
@@ -288,17 +306,13 @@ class SessionHttpTest extends MySqlTest {
 		String stale = cookie;
 		var operator = new CurrentUser(901L, UserRole.ADMIN, null);
 		// Block Redis longer than both after-commit cleanup attempts for both changes.
-		assertThat(redis.execInContainer("redis-cli", "CLIENT", "PAUSE", "12000", "ALL").getExitCode()).isZero();
-		try {
+		try (var pause = pauseRedis(Duration.ofSeconds(12))) {
 			for (var status : new UserStatus[]{UserStatus.SUSPENDED, UserStatus.ACTIVE}) {
 				assertThatThrownBy(() -> admin.change(operator, id, new Status(status)))
 						.isInstanceOf(QueryTimeoutException.class);
 				assertThat(jdbc.queryForObject("select status from users where id=?", String.class, id))
 						.isEqualTo(status.name());
 			}
-		}
-		finally {
-			redis.execInContainer("redis-cli", "CLIENT", "UNPAUSE");
 		}
 		assertThat(sessions.findByPrincipalName(Long.toString(id))).hasSize(1);
 		login("reactivation", false);
@@ -336,5 +350,48 @@ class SessionHttpTest extends MySqlTest {
 		cookie = fresh;
 		assertThat(mapper.readTree(request("GET", "auth/me", null, 200).body()).get("hospitalId").asLong())
 				.isEqualTo(second);
+	}
+
+	@Test
+	void loginSessionSaveFailureReturnsUnavailable() throws Exception {
+		var credentials = """
+				{"loginId":"save-failure","password":"client-test-123"}
+				""";
+		csrf();
+		request("POST", "auth/signup", """
+				{"credentials":%s,"name":"SessionTest","phone":"010-5555"}
+				""".formatted(credentials), 201);
+		var attempted = new AtomicBoolean();
+		doAnswer(invocation -> {
+			Session session = invocation.getArgument(0);
+			if (session.getAttribute(FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME) != null) {
+				attempted.set(true);
+				throw new RedisConnectionFailureException("Simulated login session save failure");
+			}
+			return invocation.callRealMethod();
+		}).when(sessions).save(any());
+		var failure = request("POST", "auth/login", credentials, 503);
+		assertThat(attempted).isTrue();
+		// The server may expire the old cookie, but must not issue a usable session cookie.
+		String sessionName = env.getRequiredProperty("server.servlet.session.cookie.name");
+		assertThat(failure.headers().allValues("Set-Cookie").stream()
+				.flatMap(header -> HttpCookie.parse(header).stream())
+				.filter(c -> sessionName.equals(c.getName())))
+				.allMatch(HttpCookie::hasExpired);
+		request("GET", "auth/me", null, 401);
+	}
+
+	@Test
+	void redisTimeoutPreventsProfileChange() throws Exception {
+		long id = login("write-failure", true);
+		String sql = "select phone_hash from owners where user_id=?";
+		byte[] previous = jdbc.queryForObject(sql, byte[].class, id);
+		try (var pause = pauseRedis(Duration.ofSeconds(3))) {
+			request("PUT", "customer/profile", """
+					{"name":"Changed","phone":"010-8888"}
+					""", 503);
+		}
+		assertThat(jdbc.queryForObject(sql, byte[].class, id)).isEqualTo(previous);
+		assertThat(request("GET", "customer/profile", null, 200).body()).contains("SessionTest", "010-5555");
 	}
 }

@@ -110,7 +110,7 @@ Spring Session 4.1.1의 `RedisIndexedSessionRepository`가 아래 키를 관리�
 ## 테스트와 빌드
 
 Java 21과 Docker가 필요합니다. Testcontainers가 격리된 Redis 7.4와 MySQL 8.4를 기동하고 MySQL에 [DDL](src/main/resources/db/mysql/vitapet.sql)을 적용합니다.
-개발 DB나 운영 DB 연결 정보는 필요하지 않습니다.
+개발 DB나 운영 DB 연결 정보는 필요하지 않습니다. CI에서도 이미지 빌드 전에 별도 작업으로 `./gradlew clean test --no-daemon`을 실행합니다. 테스트가 실패하면 이미지 빌드와 배포 저장소 갱신도 중단됩니다.
 
 ```bash
 ./gradlew clean test bootJar
@@ -124,12 +124,12 @@ Java 21과 Docker가 필요합니다. Testcontainers가 격리된 Redis 7.4와 M
 docker run --rm -d --name vitapet-session -p 127.0.0.1:6379:6379 redis:7.4-alpine redis-server --notify-keyspace-events Egx
 ```
 
-Redis는 단일 primary 구성을 기준으로 합니다. WAS는 Redis CONFIG 명령을 실행하지 않습니다. 관리형 Redis는 파라미터 그룹에서 `notify-keyspace-events`에 `Egx`를 포함하고 세션 키 및 이벤트 채널에 대한 접근을 WAS로 제한하세요. 키 만료·삭제 이벤트가 누락되면 사용자 인덱스에 오래된 ID가 남을 수 있습니다. 인증은 세션 본문과 만료 시각으로 판단합니다.
+Redis는 단일 primary 구성을 기준으로 합니다. WAS는 Redis CONFIG 명령을 실행하지 않습니다. 직접 운영하는 Redis는 `redis.conf`에서, 관리형 Redis는 파라미터 그룹에서 `notify-keyspace-events`에 `Egx`를 포함하고 세션 키 및 이벤트 채널에 대한 접근을 WAS로 제한하세요. 키 만료·삭제 이벤트가 누락되면 사용자 인덱스에 오래된 ID가 남을 수 있습니다. 인증은 세션 본문과 만료 시각으로 판단합니다.
 
 | 환경 변수 | 설정 |
 |---|---|
 | SPRING_DATA_REDIS_HOST, SPRING_DATA_REDIS_PORT | 로컬 기본 localhost, 6379. WAS도 컨테이너라면 같은 Docker 네트워크의 Redis 서비스 이름 사용 |
-| SPRING_DATA_REDIS_SSL_ENABLED | 운영은 true. eks 프로필은 기본 true |
+| SPRING_DATA_REDIS_SSL_ENABLED | 운영 환경에서는 `true`를 명시합니다. `mysql,eks`의 기본값은 `true`이며 환경 변수가 우선합니다. 로컬 평문 Redis는 `false`를 사용합니다. |
 | SPRING_DATA_REDIS_USERNAME, SPRING_DATA_REDIS_PASSWORD | Redis ACL 인증 정보. Secret에서 주입 |
 | VITAPET_SESSION_NAMESPACE | 개발 기본 `vitapet:dev:session`. 운영 예시 `vitapet:prod:session`. eks 프로필에서는 명시 |
 
@@ -141,7 +141,12 @@ WAS를 처음 실행하기 전에 빈 MySQL 8.4 데이터베이스에 [vitapet.s
 
 운영 SQL이나 다른 도구로 계정 상태·역할·병원 소속을 직접 바꾸는 경우 같은 UPDATE에서 `session_version = session_version + 1`을 함께 적용하세요. 버전을 올리지 않고 변경 후 원래 값으로 복원하면 WAS는 그 사이의 변경을 감지할 수 없습니다.
 
-기본 프로필은 mysql이고 EKS에서는 mysql,eks 조합으로 RDS Proxy IAM 연결을 유지합니다.
+### 프로필별 연결 설정
+
+- **로컬**에서는 기본 프로필 `mysql`을 사용합니다. 로컬 데이터베이스 이름이 `vitapet`이면 `SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/vitapet`을 지정하세요.
+- **EKS에서 `mysql`만 활성화**하면 `application-eks.properties`를 읽지 않습니다. Helm에서 `SPRING_DATASOURCE_DRIVER_CLASS_NAME=software.amazon.jdbc.Driver`, RDS Proxy IAM 접속용 `SPRING_DATASOURCE_URL`, DB 계정과 Redis TLS 설정을 주입하세요.
+- **EKS에서 `mysql,eks`를 활성화**하면 `DB_PROXY_ENDPOINT`와 `AWS_REGION`(기본 `ap-northeast-2`)으로 RDS Proxy의 `vitapet` DB에 연결합니다. `SPRING_DATASOURCE_URL`을 직접 주입하면 해당 URL이 우선합니다. `SPRING_DATA_REDIS_HOST`와 `VITAPET_SESSION_NAMESPACE`도 지정하세요.
+- 두 배포 방식 모두 실제 IAM 인증 대상 계정을 `SPRING_DATASOURCE_USERNAME`에 지정하고, 데이터 암호화 키와 전화번호 검색 키는 모든 Pod에 같은 Secret으로 주입하세요.
 
 | 환경 변수 | 용도 |
 |---|---|
@@ -200,8 +205,8 @@ docker logs -f petclinic-was
 
 이미지는 GitHub Actions(`.github/workflows/ci.yaml`)가 올립니다. 직접 push하지 않습니다.
 
-1. `dev`/`main` 대상 PR: 이미지 빌드 → Trivy 검사(CRITICAL 취약점이 있으면 실패)만 하고 push하지 않습니다.
-2. `main`에 push(머지): 같은 검사를 통과하면 GitHub OIDC로 받은 push Role로 ECR에 `<커밋 short SHA>` 태그로 push합니다. 같은 태그가 이미 있으면 push를 건너뜁니다.
+1. `dev` 또는 `main` 대상 PR에서는 Gradle 테스트, 이미지 빌드, Trivy 검사를 순서대로 수행합니다. 이미지는 푸시하지 않습니다. Markdown 파일만 변경한 PR과 push는 워크플로에서 제외합니다.
+2. `main`에 푸시한 변경이 같은 검사를 통과하면 GitHub OIDC로 받은 push Role로 ECR에 `<커밋 short SHA>` 태그로 push합니다. 같은 태그가 이미 있으면 push를 건너뜁니다.
 3. CI가 `aws-3-deploy`의 `apps/was/values-eks.yaml`의 `image.repository`·`image.tag`를 새 값으로 커밋합니다.
 4. ArgoCD가 배포 저장소 변경을 감지해 EKS에 rolling update합니다.
 

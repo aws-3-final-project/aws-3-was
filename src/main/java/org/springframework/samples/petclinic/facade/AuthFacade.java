@@ -1,6 +1,6 @@
 package org.springframework.samples.petclinic.facade;
 
-import lombok.RequiredArgsConstructor;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.samples.petclinic.service.*;
@@ -16,7 +16,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class AuthFacade implements CurrentUserProvider {
 	private final SessionIdentity session;
@@ -24,6 +23,17 @@ public class AuthFacade implements CurrentUserProvider {
 	private final OwnerService owners;
 	private final OwnerProfileCodec profiles;
 	private final PasswordEncoder passwords;
+	private final String dummyPasswordHash;
+
+	AuthFacade(SessionIdentity session, UserService users, OwnerService owners, OwnerProfileCodec profiles,
+			PasswordEncoder passwords) {
+		this.session = session;
+		this.users = users;
+		this.owners = owners;
+		this.profiles = profiles;
+		this.passwords = passwords;
+		this.dummyPasswordHash = passwords.encode(UUID.randomUUID().toString());
+	}
 
 	@Transactional
 	public Id signup(Signup input) {
@@ -81,10 +91,14 @@ public class AuthFacade implements CurrentUserProvider {
 	}
 
 	private User authenticate(Credentials input) {
-		return users.findByLoginId(input.loginId())
-				.filter(u -> passwords.matches(input.password(), u.getPasswordHash()))
-				.filter(u -> u.getStatus() == UserStatus.ACTIVE)
-				.orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+		User user = users.findByLoginId(input.loginId()).orElse(null);
+		// Keep one password check on both paths, even when the login ID is unknown.
+		String hash = user == null ? dummyPasswordHash : user.getPasswordHash();
+		boolean matches = passwords.matches(input.password(), hash);
+		if (user == null || !matches || user.getStatus() != UserStatus.ACTIVE) {
+			throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+		}
+		return user;
 	}
 
 	private CurrentUser identity(User user) {

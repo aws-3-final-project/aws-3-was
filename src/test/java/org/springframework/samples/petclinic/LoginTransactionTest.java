@@ -2,6 +2,8 @@ package org.springframework.samples.petclinic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -90,5 +92,14 @@ class LoginTransactionTest extends MySqlTest {
 		});
 		assertThat(session.getCurrentUser().userId()).isEqualTo(id);
 		assertThat(jdbc.queryForObject("select last_login_at from users where id=?", String.class, id)).isNotNull();
+	}
+
+	@Test
+	void failedOwnerInsertRollsBackSignup() {
+		var credentials = new Credentials("signup-rollback", "client-test-123");
+		// Bypass HTTP validation to force a database failure after users.save().
+		var signup = new Signup(credentials, "K".repeat(1000), "010123");
+		assertThatThrownBy(() -> auth.signup(signup)).isInstanceOf(DataIntegrityViolationException.class);
+		assertThat(users.findByLoginId(credentials.loginId())).isEmpty();
 	}
 }

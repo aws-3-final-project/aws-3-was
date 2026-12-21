@@ -1,10 +1,10 @@
 name: ci
 
-# CI: 이미지 빌드 → 취약점 검사 → ECR push → 배포 저장소(aws-3-deploy)의 이미지 태그 갱신
+# CI: Gradle 테스트 → 이미지 빌드 → 취약점 검사 → ECR push → 배포 저장소(aws-3-deploy)의 이미지 태그 갱신
 # CD는 ArgoCD가 배포 저장소 변경을 감지해서 EKS에 반영한다 (이 워크플로는 클러스터에 접근하지 않음)
 #
-#   PR (dev, main)  : 빌드 + Trivy 검사만 (push 없음)
-#   push (main)     : 빌드 + Trivy 검사 → ECR push → values-eks.yaml image.tag 커밋
+#   PR (dev, main)  : 테스트 → 빌드 + Trivy 검사만 (push 없음)
+#   push (main)     : 테스트 → 빌드 + Trivy 검사 → ECR push → values-eks.yaml image.tag 커밋
 #
 # 이미지: <계정 ID>.dkr.ecr.ap-northeast-2.amazonaws.com/aws-3-was
 #   저장소는 aws-3-terraform(modules/ecr)이 만든다
@@ -36,8 +36,25 @@ env:
   VALUES_FILE: apps/was/values-eks.yaml
 
 jobs:
+  test:
+    name: Gradle tests (MySQL + Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run unit and integration tests
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          ./gradlew clean test --no-daemon
+
   build:
     name: build
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read
