@@ -23,7 +23,7 @@ class DdlParityTest extends MySqlTest {
 		}
 	}
 
-	private static Map<String, String> definitions(JdbcTemplate db) {
+	static Map<String, String> definitions(JdbcTemplate db) {
 		var result = new TreeMap<String, String>();
 		for (String table : db.queryForList("SHOW TABLES", String.class)) {
 			String quoted = "`" + table.replace("`", "``") + "`";
