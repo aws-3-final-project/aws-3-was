@@ -1,13 +1,18 @@
 package org.springframework.samples.petclinic.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnDefault;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "appointments")
+@Table(name = "appointments", indexes = {
+		@Index(name = "fk_appointments_hospital", columnList = "hospital_id"),
+		@Index(name = "fk_appointments_vet", columnList = "vet_id"),
+		@Index(name = "fk_appointments_pet", columnList = "pet_id")
+})
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Appointment extends BaseEntity {
@@ -27,7 +32,8 @@ public class Appointment extends BaseEntity {
 	private LocalDateTime scheduledAt;
 
 	@Enumerated(EnumType.STRING)
-	@Column(name = "status", nullable = false)
+	@ColumnDefault("'REQUESTED'")
+	@Column(name = "status", nullable = false, columnDefinition = "enum('REQUESTED','APPROVED','COMPLETED','CANCELLED')")
 	private AppointmentStatus status = AppointmentStatus.REQUESTED;
 
 	public Appointment(Hospital hospital, Vet vet, Pet pet, LocalDateTime scheduledAt) {

@@ -6,7 +6,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 @Entity
-@Table(name = "owners")
+@Table(name = "owners", indexes = @Index(name = "ix_owners_phone_hash", columnList = "phone_hash"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Owner extends BaseEntity {
@@ -21,7 +21,8 @@ public class Owner extends BaseEntity {
 	private byte[] phoneEncrypted;
 
 	@org.hibernate.annotations.JdbcTypeCode(java.sql.Types.BINARY)
-	@Column(name = "phone_hash", nullable = false, length = 32)
+	@Column(name = "phone_hash", nullable = false, length = 32,
+			comment = "HMAC-SHA-256 of normalized phone, separate key")
 	private byte[] phoneHash;
 
 	public record EncryptedProfile(byte[] nameEncrypted, byte[] phoneEncrypted, byte[] phoneHash) {}

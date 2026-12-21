@@ -1,6 +1,7 @@
 package org.springframework.samples.petclinic.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnDefault;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -24,9 +25,11 @@ public class HospitalApplication extends BaseEntity {
 	private byte[] applicantPhoneEncrypted;
 
 	@Enumerated(EnumType.STRING)
-	@Column(name = "status", nullable = false)
+	@ColumnDefault("'PENDING'")
+	@Column(name = "status", nullable = false, columnDefinition = "enum('PENDING','APPROVED','REJECTED')")
 	private ApplicationStatus status = ApplicationStatus.PENDING;
 
+	@ColumnDefault("CURRENT_TIMESTAMP(6)")
 	@Column(name = "submitted_at", nullable = false, insertable = false, updatable = false)
 	private LocalDateTime submittedAt;
 
