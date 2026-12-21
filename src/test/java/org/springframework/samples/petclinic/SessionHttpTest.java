@@ -75,6 +75,27 @@ class SessionHttpTest extends MySqlTest {
 	}
 
 	@Test
+	void clientErrorsRequireLoginAndCsrfWithoutCreatingAnonymousSessions() throws Exception {
+		String report = """
+				{"level":"error","message":"test browser error"}
+				""";
+		var anonymous = request("POST", "client-errors", report, 401);
+		assertThat(anonymous.headers().allValues("Set-Cookie")).isEmpty();
+		csrf();
+		request("POST", "client-errors", report, 401);
+
+		login("error-reporter", true);
+		String validToken = token;
+		token = null;
+		request("POST", "client-errors", report, 403);
+		token = validToken;
+		request("POST", "client-errors", report, 204);
+		request("POST", "auth/logout", null, 204);
+		var expired = request("POST", "client-errors", report, 401);
+		assertThat(expired.headers().allValues("Set-Cookie")).allMatch(value -> value.contains("Max-Age=0"));
+	}
+
+	@Test
 	void csrfParameterCannotReplaceHeader() throws Exception {
 		csrf();
 		String parameter = java.net.URLEncoder.encode(token, java.nio.charset.StandardCharsets.UTF_8);

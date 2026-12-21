@@ -32,9 +32,9 @@ public final class Requests {
 			@NotNull @PastOrPresent LocalDate birthDate) {}
 
 	public record Booking(@NotNull @Positive Long hospitalId, @NotNull @Positive Long vetId,
-			@NotNull @Positive Long petId, @NotNull @Future LocalDateTime scheduledAt) {}
+			@NotNull @Positive Long petId, @NotNull LocalDateTime scheduledAt) {}
 
-	public record Schedule(@NotNull @Future LocalDateTime scheduledAt) {}
+	public record Schedule(@NotNull LocalDateTime scheduledAt) {}
 
 	public record Treatment(@NotBlank @Size(max = 100000) String diagnosis, @Size(max = 100000) String prescription) {}
 
@@ -42,5 +42,5 @@ public final class Requests {
 			@NotBlank @Pattern(regexp = "[0-9+() -]{1,30}") @Pattern(regexp = ".*[0-9].*") String phone) {}
 
 	public record Availability(@NotNull @Positive Long hospitalId, @NotNull @Positive Long vetId,
-			@NotNull @Positive Long petId, @NotNull @FutureOrPresent LocalDate date) {}
+			@NotNull @Positive Long petId, @NotNull LocalDate date) {}
 }

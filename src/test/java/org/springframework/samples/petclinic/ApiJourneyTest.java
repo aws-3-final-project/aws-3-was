@@ -4,8 +4,12 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import jakarta.validation.ValidatorFactory;
+import java.time.Clock;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.*;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.samples.petclinic.entity.UserRole;
 import org.springframework.samples.petclinic.security.*;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.RequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.ObjectMapper;
@@ -51,6 +56,20 @@ class ApiJourneyTest extends MySqlTest {
 	@AfterEach
 	void clear() {
 		actor.remove();
+	}
+
+	@Test
+	void onlyAppointmentsUseSeoulClock(@Autowired Clock appointmentClock, @Autowired ValidatorFactory validators) {
+		assertThat(appointmentClock.getZone()).isEqualTo(ZoneId.of("Asia/Seoul"));
+		assertThat(validators.getClockProvider().getClock().getZone()).isEqualTo(ZoneId.systemDefault());
+	}
+
+	private void assertOutsideBusinessHours(Function<String, RequestBuilder> requestAt) throws Exception {
+		for (String time : List.of("08:30", "18:00")) {
+			mvc.perform(requestAt.apply(time)).andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.errors[0].field").value("scheduledAt"))
+					.andExpect(jsonPath("$.errors[0].code").value("appointment.outsideBusinessHours"));
+		}
 	}
 
 	private String credentials(String login) {
@@ -162,7 +181,16 @@ class ApiJourneyTest extends MySqlTest {
 				""".formatted(hospital, pet, vet);
 		String slots = "/api/customer/appointments/available-slots?hospitalId=" + hospital + "&vetId=" + vet
 				+ "&petId=" + pet + "&date=2099-01-01";
-		mvc.perform(get(slots)).andExpect(jsonPath("$.length()").value(48));
+		mvc.perform(get(slots)).andExpect(jsonPath("$.length()").value(18))
+				.andExpect(jsonPath("$[0]").value("2099-01-01T09:00:00"))
+				.andExpect(jsonPath("$[17]").value("2099-01-01T17:30:00"));
+		assertOutsideBusinessHours(time -> post("/api/customer/appointments")
+				.contentType(MediaType.APPLICATION_JSON).content(booking.replace("09:00", time)));
+		mvc.perform(get(slots.replace("2099-01-01", "2000-01-01"))).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.errors[0].code").value("FutureOrPresent"));
+		mvc.perform(post("/api/customer/appointments").contentType(MediaType.APPLICATION_JSON)
+				.content(booking.replace("2099-01-01", "2000-01-01"))).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.errors[0].code").value("Future"));
 		long appointment;
 		try (var pool = Executors.newFixedThreadPool(2)) {
 			CyclicBarrier start = new CyclicBarrier(2);
@@ -180,11 +208,13 @@ class ApiJourneyTest extends MySqlTest {
 				.andExpect(status().isConflict());
 		mvc.perform(post("/api/customer/appointments").contentType(MediaType.APPLICATION_JSON)
 				.content(booking.replace("09:00", "09:15"))).andExpect(status().isBadRequest());
-		long cancelled = create("customer/appointments", booking.replace("09:00", "10:00"));
+		long cancelled = create("customer/appointments", booking.replace("09:00", "17:30"));
 		mvc.perform(post("/api/customer/appointments/" + cancelled + "/cancel")).andExpect(status().isNoContent());
 		mvc.perform(get("/api/customer/pets")).andExpect(jsonPath("$[0].name").value("Bori"));
 		mvc.perform(get("/api/customer/appointments")).andExpect(jsonPath("$[0].pet.name").value("Bori"));
-		mvc.perform(get(slots)).andExpect(jsonPath("$.length()").value(47));
+		mvc.perform(get(slots)).andExpect(jsonPath("$.length()").value(17))
+				.andExpect(jsonPath("$[0]").value("2099-01-01T09:30:00"))
+				.andExpect(jsonPath("$[16]").value("2099-01-01T17:30:00"));
 		mvc.perform(get("/api/customer/appointments")).andExpect(jsonPath("$[0].hospitalName").value("Happy"))
 				.andExpect(jsonPath("$[0].vetName").value("Kim"));
 		actor.set(new CurrentUser(999L, UserRole.CUSTOMER, null));
@@ -207,13 +237,16 @@ class ApiJourneyTest extends MySqlTest {
 		mvc.perform(get("/api/hospital/appointments")).andExpect(jsonPath("$[0].pet.name").value("Bori"));
 		mvc.perform(get("/api/hospital/vets")).andExpect(jsonPath("$[0].name").value("Kim"));
 		mvc.perform(post(approve)).andExpect(status().isNoContent());
+		assertOutsideBusinessHours(time -> patch("/api/hospital/appointments/" + appointment + "/schedule")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"scheduledAt\":\"2099-01-01T" + time + ":00\"}"));
 		mvc.perform(patch("/api/hospital/appointments/" + appointment + "/schedule")
-				.contentType(MediaType.APPLICATION_JSON).content("{\"scheduledAt\":\"2099-01-01T10:00:00\"}"))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"scheduledAt\":\"2099-01-01T17:30:00\"}"))
 				.andExpect(status().isNoContent());
 		assertThat(value("select status from appointments where id=?", appointment)).isEqualTo("REQUESTED");
 		mvc.perform(post(approve)).andExpect(status().isNoContent());
 		mvc.perform(patch("/api/hospital/appointments/" + appointment + "/schedule")
-				.contentType(MediaType.APPLICATION_JSON).content("{\"scheduledAt\":\"2099-01-01T10:00:00\"}"))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"scheduledAt\":\"2099-01-01T17:30:00\"}"))
 				.andExpect(status().isNoContent());
 		assertThat(value("select status from appointments where id=?", appointment)).isEqualTo("APPROVED");
 		mvc.perform(post("/api/hospital/appointments/" + cancelled + "/approve")).andExpect(status().isConflict());
