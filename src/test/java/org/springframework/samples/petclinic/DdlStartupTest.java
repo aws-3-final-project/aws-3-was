@@ -26,6 +26,13 @@ class DdlStartupTest extends MySqlTest {
 				.hasMessageContaining("Missing required unique keys: [types.name]");
 	}
 
+	@Test
+	void refusesToResetNonEmptyLegacyTables() {
+		assertThatThrownBy(() -> start("vitapet?useSSL=false&TC_INITSCRIPT=db/mysql/legacy.sql",
+				"INSERT IGNORE INTO hospitals (id) VALUES (1)"))
+				.hasStackTraceContaining("Refusing legacy schema reset: non-empty table hospitals");
+	}
+
 	private void start(String database, String initSql) {
 		try (var ignored = new SpringApplicationBuilder(PetClinicApplication.class)
 				.profiles("test").registerShutdownHook(false).run(

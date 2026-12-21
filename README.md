@@ -152,6 +152,8 @@ EKS 배포 전에 모든 WAS Pod에 Redis 주소와 포트, TLS, 네임스페이
 
 기본값은 `spring.jpa.hibernate.ddl-auto=update`입니다. MySQL 8.4 데이터베이스와 접속 계정을 먼저 준비하세요. WAS가 시작할 때 Hibernate가 엔티티 매핑에 따라 누락된 테이블과 컬럼을 생성하고 필요한 스키마 변경을 시도합니다. DB 계정에 해당 DDL 권한이 필요합니다. 빈 DB에서는 SQL 파일을 미리 실행할 필요가 없습니다. 새 계정의 `users.session_version` 기본값은 0입니다.
 
+> **개발 DB 일회성 초기화** — `update` 설정에서 `vitapet.appointments.hospital_id`에 구버전 외래키 `FKeeih4i61q7xq9esuqp1xi6flp`가 남아 있으면 [LegacySchemaReset](src/main/java/org/springframework/samples/petclinic/config/LegacySchemaReset.java)이 기존 매핑 테이블을 검사합니다. 한 행이라도 있으면 삭제 전에 기동을 중단합니다. 모두 비어 있으면 Hibernate가 해당 테이블을 삭제하고 최신 매핑으로 재생성합니다. 검사와 삭제 사이에는 잠금이 없으므로 다른 쓰기를 중단하고 WAS 한 대만 기동하세요. 초기화 후 외래키가 `fk_appointments_hospital`로 바뀌면 다음 기동부터 기본 `update`를 사용합니다. 이 임시 코드는 개발 DB 전환 완료 후 제거하세요.
+
 신규 테이블은 `VitaPetNamingStrategy`로 외래키와 UNIQUE 이름을 지정하고 `VitaPetTableMapping`으로 컬럼 순서와 `DEFAULT CHARSET=utf8mb4`를 지정합니다. 기존 테이블의 문자셋은 자동 변환하지 않습니다. 기준 SQL의 컬럼 순서를 변경할 때는 이 매핑도 함께 확인하세요.
 
 `spring.jpa.properties.hibernate.hbm2ddl.halt_on_error=true`로 테이블 생성 등 DDL 실행 오류가 Hibernate에 보고되면 기동을 중단합니다. 일부 UNIQUE 생성 오류는 Hibernate가 무시할 수 있어 `update` 모드에서는 기동 시 필수 단일 컬럼 UNIQUE 키 7개를 추가로 확인합니다. 기동에 실패하면 DB 쓰기 가능 여부와 DDL 권한, 중복 데이터 및 인덱스를 먼저 확인하세요. 이미 실행된 MySQL DDL은 일부 남아 있을 수 있습니다.
