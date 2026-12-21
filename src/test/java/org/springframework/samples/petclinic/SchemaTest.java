@@ -1,5 +1,6 @@
 package org.springframework.samples.petclinic;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -11,6 +12,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.samples.petclinic.entity.ApplicationStatus;
+import org.springframework.samples.petclinic.entity.AppointmentStatus;
+import org.springframework.samples.petclinic.entity.UserRole;
+import org.springframework.samples.petclinic.entity.UserStatus;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 
 class SchemaTest extends MySqlTest {
 	@Autowired JdbcTemplate jdbc;
@@ -37,6 +44,24 @@ class SchemaTest extends MySqlTest {
 		org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
 				"select count(*) from information_schema.referential_constraints where constraint_schema=database()",
 				Integer.class)).isEqualTo(14);
+	}
+
+	@Test
+	void enumValuesAndOrderMatchJava() {
+		assertEnum("users", "role", UserRole.values());
+		assertEnum("users", "status", UserStatus.values());
+		assertEnum("appointments", "status", AppointmentStatus.values());
+		assertEnum("hospital_applications", "status", ApplicationStatus.values());
+	}
+
+	private void assertEnum(String table, String column, Enum<?>[] values) {
+		String expected = Arrays.stream(values).map(value -> "'" + value.name() + "'")
+				.collect(Collectors.joining(",", "enum(", ")"));
+		String actual = jdbc.queryForObject("""
+				SELECT column_type FROM information_schema.columns
+				WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?
+				""", String.class, table, column);
+		assertThat(actual).as("%s.%s", table, column).isEqualTo(expected);
 	}
 
 	@Test

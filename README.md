@@ -119,7 +119,10 @@ Spring Session 4.1.1의 `RedisIndexedSessionRepository`가 아래 키를 관리�
 
 ## 테스트와 빌드
 
-Java 21과 Docker가 필요합니다. Testcontainers가 격리된 Redis 7.4와 MySQL 8.4를 기동하고 MySQL에 [DDL](src/main/resources/db/mysql/vitapet.sql)을 적용합니다.
+Java 21과 Docker가 필요합니다. Testcontainers가 격리된 Redis 7.4와 MySQL 8.4를 기동합니다. 기본 통합 테스트는 빈 DB에서 Hibernate 자동 DDL로 시작합니다. `SqlSchemaTest`는 별도의 DB에 [vitapet.sql](src/main/resources/db/mysql/vitapet.sql)을 적용하고 `validate`로 동일한 스키마 검사를 실행합니다. `DdlParityTest`는 양쪽의 `SHOW CREATE TABLE` 결과를 비교합니다. 자동 생성 쪽은 DB 기본 문자셋을 `latin1`으로 지정해 테이블의 `utf8mb4` 설정이 DB 기본값에 의존하지 않는지 확인합니다. 비교에서 AUTO_INCREMENT의 다음 값만 제외합니다.
+
+- `SchemaTest`와 `SqlSchemaTest`는 계정 역할·상태, 예약 상태, 입점 신청 상태의 MySQL ENUM 값과 선언 순서를 Java enum과 대조합니다.
+- `DdlStartupTest`는 읽기 전용 DB와 필수 UNIQUE 키가 일반 인덱스로 대체된 DB에서 각각 기동이 중단되는지 검증합니다. 두 실패 시나리오의 기동 오류 로그는 테스트에서 의도한 동작입니다.
 개발 DB나 운영 DB 연결 정보는 필요하지 않습니다. CI에서도 이미지 빌드 전에 별도 작업으로 `./gradlew clean test --no-daemon`을 실행합니다. 테스트가 실패하면 이미지 빌드와 배포 저장소 갱신도 중단됩니다.
 
 ```bash
@@ -147,7 +150,13 @@ EKS 배포 전에 모든 WAS Pod에 Redis 주소와 포트, TLS, 네임스페이
 
 ### MySQL 초기화
 
-WAS를 처음 실행하기 전에 빈 MySQL 8.4 데이터베이스에 [vitapet.sql](src/main/resources/db/mysql/vitapet.sql)을 한 번 적용하세요. 이 파일에 `users.session_version` 컬럼이 포함되어 있으며 새 계정의 초기 버전은 0입니다. Hibernate는 시작할 때 매핑만 검증합니다.
+기본값은 `spring.jpa.hibernate.ddl-auto=update`입니다. MySQL 8.4 데이터베이스와 접속 계정을 먼저 준비하세요. WAS가 시작할 때 Hibernate가 엔티티 매핑에 따라 누락된 테이블과 컬럼을 생성하고 필요한 스키마 변경을 시도합니다. DB 계정에 해당 DDL 권한이 필요합니다. 빈 DB에서는 SQL 파일을 미리 실행할 필요가 없습니다. 새 계정의 `users.session_version` 기본값은 0입니다.
+
+신규 테이블은 `VitaPetNamingStrategy`로 외래키와 UNIQUE 이름을 지정하고 `VitaPetTableMapping`으로 컬럼 순서와 `DEFAULT CHARSET=utf8mb4`를 지정합니다. 기존 테이블의 문자셋은 자동 변환하지 않습니다. 기준 SQL의 컬럼 순서를 변경할 때는 이 매핑도 함께 확인하세요.
+
+`spring.jpa.properties.hibernate.hbm2ddl.halt_on_error=true`로 테이블 생성 등 DDL 실행 오류가 Hibernate에 보고되면 기동을 중단합니다. 일부 UNIQUE 생성 오류는 Hibernate가 무시할 수 있어 `update` 모드에서는 기동 시 필수 단일 컬럼 UNIQUE 키 7개를 추가로 확인합니다. 기동에 실패하면 DB 쓰기 가능 여부와 DDL 권한, 중복 데이터 및 인덱스를 먼저 확인하세요. 이미 실행된 MySQL DDL은 일부 남아 있을 수 있습니다.
+
+기존 DB는 적용 전에 백업하고 스키마 차이를 검토하세요. 자동 업데이트가 기존 제약조건이나 기본값의 모든 변경을 반영하지는 않습니다. 여러 Pod가 동시에 DDL을 실행하지 않도록 초기화는 한 인스턴스에서 진행하세요. [vitapet.sql](src/main/resources/db/mysql/vitapet.sql)이나 별도 마이그레이션으로 스키마를 관리하는 환경에서는 `SPRING_JPA_HIBERNATE_DDL_AUTO=validate`로 시작 시 매핑만 검증할 수 있습니다.
 
 운영 SQL이나 다른 도구로 계정 상태·역할·병원 소속을 직접 바꾸는 경우 같은 UPDATE에서 `session_version = session_version + 1`을 함께 적용하세요. 버전을 올리지 않고 변경 후 원래 값으로 복원하면 WAS는 그 사이의 변경을 감지할 수 없습니다.
 

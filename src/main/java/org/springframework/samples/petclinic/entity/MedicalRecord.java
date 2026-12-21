@@ -1,6 +1,7 @@
 package org.springframework.samples.petclinic.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnDefault;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -25,6 +26,7 @@ public class MedicalRecord extends BaseEntity {
 	@Column(name = "prescription_encrypted", columnDefinition = "MEDIUMBLOB")
 	private byte[] prescriptionEncrypted;
 
+	@ColumnDefault("CURRENT_TIMESTAMP(6)")
 	@Column(name = "recorded_at", nullable = false, insertable = false, updatable = false)
 	private LocalDateTime recordedAt;
 

@@ -1,13 +1,20 @@
 package org.springframework.samples.petclinic.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnDefault;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "users")
+@Table(name = "users", check = {
+		@CheckConstraint(name = "chk_users_withdrawal",
+				constraint = "(status = 'WITHDRAWN') = (deleted_at IS NOT NULL)"),
+		@CheckConstraint(name = "chk_users_hospital_role",
+				constraint = "(role IN ('ADMIN', 'CUSTOMER') AND hospital_id IS NULL) "
+						+ "OR (role IN ('HOSPITAL_MANAGER', 'VET') AND hospital_id IS NOT NULL)")
+})
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class User extends BaseEntity {
@@ -26,15 +33,19 @@ public class User extends BaseEntity {
 	private Hospital hospital;
 
 	@Enumerated(EnumType.STRING)
+	@ColumnDefault("'ACTIVE'")
 	@Column(name = "status", nullable = false)
 	private UserStatus status = UserStatus.ACTIVE;
 
+	@ColumnDefault("0")
 	@Column(name = "session_version", nullable = false)
 	private long sessionVersion;
 
+	@ColumnDefault("CURRENT_TIMESTAMP(6)")
 	@Column(name = "created_at", nullable = false, insertable = false, updatable = false)
 	private LocalDateTime createdAt;
 
+	@ColumnDefault("CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)")
 	@Column(name = "updated_at", nullable = false, insertable = false, updatable = false)
 	private LocalDateTime updatedAt;
 
