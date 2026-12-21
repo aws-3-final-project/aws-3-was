@@ -7,14 +7,15 @@ ARG VERSION=0.0.5
 FROM eclipse-temurin:21-jdk-alpine AS builder
 WORKDIR /build
 
+# 의존성은 캐시 마운트가 아닌 일반 레이어에 받는다.
+# CI(buildx gha 캐시)는 레이어만 저장하므로, build.gradle 이 그대로면 이 레이어를 재사용해 다운로드를 건너뛴다
+# (캐시 마운트를 쓰면 러너가 바뀔 때마다 비어 있어서 매번 다시 받는다)
 COPY gradlew settings.gradle build.gradle ./
 COPY gradle/ gradle/
-RUN --mount=type=cache,target=/root/.gradle \
-    ./gradlew dependencies --no-daemon -q > /dev/null
+RUN ./gradlew dependencies --no-daemon -q > /dev/null
 
 COPY src/ src/
-RUN --mount=type=cache,target=/root/.gradle \
-    ./gradlew bootJar --no-daemon -q \
+RUN ./gradlew bootJar --no-daemon -q \
  && cp build/libs/*.jar app.jar \
  && java -Djarmode=tools -jar app.jar extract --layers --destination extracted
 
