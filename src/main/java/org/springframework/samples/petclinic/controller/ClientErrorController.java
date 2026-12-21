@@ -4,7 +4,11 @@ import java.time.Instant;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.samples.petclinic.security.CurrentUserProvider;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,8 +19,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 @RestController
-@RequestMapping("/api/client-errors")
+@RequiredArgsConstructor
+@RequestMapping(ClientErrorController.PATH)
 class ClientErrorController {
+
+	static final String PATH = "/api/client-errors";
+
+	private final CurrentUserProvider users;
 
 	private static final Logger logger = LoggerFactory.getLogger(ClientErrorController.class);
 
@@ -26,6 +35,9 @@ class ClientErrorController {
 
 	@PostMapping
 	ResponseEntity<Void> report(@Valid @RequestBody ClientErrorReport report) {
+		if (users.getCurrentUser() == null) {
+			throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+		}
 		logger.warn("browser-error level={} message={} url={} stack={}",
 				report.level(),
 				truncate(report.message(), MAX_MESSAGE_LENGTH),

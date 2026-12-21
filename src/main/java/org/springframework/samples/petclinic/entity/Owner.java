@@ -1,55 +1,39 @@
 package org.springframework.samples.petclinic.entity;
 
-import java.util.ArrayList;
-import java.util.List;
+import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 
-import jakarta.persistence.CascadeType;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.OneToMany;
-import jakarta.persistence.OrderBy;
-import jakarta.persistence.Table;
-
-/**
- * owners 테이블: 보호자. 보호자를 지우면 반려동물과 진료 기록도 함께 지워진다.
- */
 @Entity
 @Table(name = "owners")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Owner extends BaseEntity {
+	@OneToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "user_id", nullable = false, unique = true)
+	private User user;
 
-	@Column(name = "owner_name", nullable = false)
-	private String name;
+	@Column(name = "name_encrypted", nullable = false, length = 512)
+	private byte[] nameEncrypted;
 
-	@Column(nullable = false)
-	private String address;
+	@Column(name = "phone_encrypted", nullable = false, length = 256)
+	private byte[] phoneEncrypted;
 
-	@Column(nullable = false, length = 50)
-	private String phone;
+	@org.hibernate.annotations.JdbcTypeCode(java.sql.Types.BINARY)
+	@Column(name = "phone_hash", nullable = false, length = 32)
+	private byte[] phoneHash;
 
-	@OneToMany(mappedBy = "owner", cascade = CascadeType.ALL, orphanRemoval = true)
-	@OrderBy("name, id")
-	private List<Pet> pets = new ArrayList<>();
+	public record EncryptedProfile(byte[] nameEncrypted, byte[] phoneEncrypted, byte[] phoneHash) {}
 
-	public String getName() {
-		return this.name;
+	public Owner(User user, EncryptedProfile profile) {
+		this.user = user;
+		updateProfile(profile);
 	}
 
-	public String getAddress() {
-		return this.address;
+	public void updateProfile(EncryptedProfile profile) {
+		this.nameEncrypted = profile.nameEncrypted();
+		this.phoneEncrypted = profile.phoneEncrypted();
+		this.phoneHash = profile.phoneHash();
 	}
-
-	public String getPhone() {
-		return this.phone;
-	}
-
-	public List<Pet> getPets() {
-		return this.pets;
-	}
-
-	public void update(String name, String address, String phone) {
-		this.name = name;
-		this.address = address;
-		this.phone = phone;
-	}
-
 }

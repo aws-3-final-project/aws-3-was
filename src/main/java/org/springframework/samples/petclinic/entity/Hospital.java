@@ -1,35 +1,38 @@
 package org.springframework.samples.petclinic.entity;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Table;
+import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 
-/**
- * hospitals 테이블: 동물병원.
- */
 @Entity
 @Table(name = "hospitals")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Hospital extends BaseEntity {
+	@OneToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "application_id", nullable = false, unique = true)
+	private HospitalApplication application;
 
-	@Column(name = "hospital_name", nullable = false)
+	@Column(name = "name", nullable = false, length = 150)
 	private String name;
 
-	@Column(nullable = false)
+	@Column(name = "address", nullable = false, length = 255)
 	private String address;
 
-	@Column(nullable = false, unique = true, length = 50)
+	@Column(name = "phone", nullable = false, length = 30)
 	private String phone;
 
-	public String getName() {
-		return this.name;
+	public Hospital(HospitalApplication application, String name, String address, String phone) {
+		this.application = application;
+		this.name = name;
+		this.address = address;
+		this.phone = phone;
 	}
 
-	public String getAddress() {
-		return this.address;
+	public void update(String name, String address, String phone) {
+		this.name = name;
+		this.address = address;
+		this.phone = phone;
 	}
-
-	public String getPhone() {
-		return this.phone;
-	}
-
 }
