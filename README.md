@@ -227,11 +227,11 @@ docker logs -f petclinic-was
 이미지는 GitHub Actions(`.github/workflows/ci.yaml`)가 올립니다. 직접 push하지 않습니다.
 
 1. `dev` 또는 `main` 대상 PR에서는 Gradle 테스트와 이미지 빌드·Trivy 검사를 동시에 수행합니다. 이미지는 푸시하지 않습니다. Markdown 파일만 변경한 PR과 push는 워크플로에서 제외합니다.
-2. `main`에 푸시한 변경이 같은 검사를 통과하면 GitHub OIDC로 받은 push Role로 ECR에 `<커밋 short SHA>` 태그로 push합니다. 같은 태그가 이미 있으면 push를 건너뜁니다.
-3. CI가 `aws-3-deploy`의 `apps/was/values-eks.yaml`의 `image.repository`·`image.tag`를 새 값으로 커밋합니다.
+2. `main`에 푸시한 변경이 같은 검사를 통과하면 GHCR(`ghcr.io/aws-3-final-project/aws-3-was`)에 `<커밋 short SHA>` 태그로 push하고, 이 원본을 ECR과 ACR에 각각 복사합니다. 같은 태그가 GHCR에 이미 있으면 push를 건너뜁니다.
+3. ECR 복사가 끝나면 CI가 `aws-3-deploy`의 `apps/was/values-eks.yaml`의 `image.repository`·`image.tag`를 새 값으로 커밋합니다.
 4. ArgoCD가 배포 저장소 변경을 감지해 EKS에 rolling update합니다.
 
-ECR push가 끝나면 CI가 같은 이미지를 Azure ACR(`kdt6aws3finalprodacr.azurecr.io/aws-3-was:<태그>`)에도 복사합니다. 다시 빌드하지 않고 복사하므로 digest가 ECR과 같습니다. ACR에 같은 태그가 이미 있으면 digest가 같을 때만 건너뛰고, 다르면 덮어쓰지 않고 실패합니다. EKS 배포는 이 복사를 기다리지 않으므로 ACR 복사가 실패해도 진행됩니다.
+ECR과 ACR(`kdt6aws3finalprodacr.azurecr.io/aws-3-was:<태그>`) 복사는 서로 기다리지 않습니다. ECR이 멈춰도 ACR에는 새 이미지가 올라가고, ACR이 멈춰도 EKS 배포는 진행됩니다. 실패한 복사는 복구된 뒤 GitHub Actions의 **Re-run failed jobs**로 다시 실행합니다. 다시 빌드하지 않고 복사하므로 세 곳의 digest가 같습니다. 복사할 곳에 같은 태그가 이미 있으면 digest가 같을 때만 건너뛰고, 다르면 덮어쓰지 않고 실패합니다.
 
 ## 원본 프로젝트
 
