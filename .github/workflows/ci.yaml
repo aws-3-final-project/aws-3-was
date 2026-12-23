@@ -5,16 +5,22 @@ name: ci
 #
 #   PR (dev, main)  : 테스트 ∥ 빌드 + Trivy 검사 (push 없음)
 #   push (main)     : 테스트 ∥ 빌드 + Trivy 검사 → 둘 다 통과하면 ECR push → values-eks.yaml image.tag 커밋
+#                     ECR push 뒤에 Azure ACR 로도 복사 (EKS 배포는 이 복사를 기다리지 않는다)
 #
 # 속도: 테스트와 이미지 빌드를 병렬로 돌린다. Gradle 캐시는 setup-gradle, Docker 레이어는 gha 캐시를 쓴다
 #
 # 이미지: <계정 ID>.dkr.ecr.ap-northeast-2.amazonaws.com/aws-3-was
 #   저장소는 aws-3-terraform(modules/ecr)이 만든다
 #   액세스 키 없이 GitHub OIDC 로 push Role 을 받아 push 한다 (Role 은 aws-bootstrap 이 관리)
+# 복사본: kdt6aws3finalprodacr.azurecr.io/aws-3-was (태그 · digest 가 ECR 과 같다)
+#   GitHub OIDC 로 관리 ID kdt-github-action-acr-push 에 로그인해 push 한다 (관리 ID 는 azure-bootstrap 이 관리)
 #
 # 필요한 설정 (Settings > Secrets and variables > Actions)
-#   vars.AWS_ECR_ROLE_ARN       ECR push Role ARN
-#   secrets.DEPLOY_REPO_SSH_KEY aws-3-deploy 의 Deploy key(쓰기 허용) 개인 키 (web · was 가 같은 저장소에 쓴다)
+#   vars.AWS_ECR_ROLE_ARN         ECR push Role ARN (ACR 복사 때 ECR 이미지를 읽는 데도 쓴다)
+#   vars.AZURE_ACR_PUSH_CLIENT_ID ACR push 용 관리 ID 의 client ID
+#   vars.AZURE_TENANT_ID          Azure tenant ID
+#   vars.AZURE_SUBSCRIPTION_ID    Azure subscription ID
+#   secrets.DEPLOY_REPO_SSH_KEY   aws-3-deploy 의 Deploy key(쓰기 허용) 개인 키 (web · was 가 같은 저장소에 쓴다)
 on:
   pull_request:
     branches: [dev, main]
@@ -34,6 +40,7 @@ permissions: {}
 env:
   AWS_REGION: ap-northeast-2
   ECR_REPOSITORY: aws-3-was
+  ACR_NAME: kdt6aws3finalprodacr # ACR 저장소 이름은 ECR_REPOSITORY 와 같다
   DEPLOY_REPO: aws-3-final-project/aws-3-deploy
   VALUES_FILE: apps/was/values-eks.yaml
 
@@ -171,6 +178,111 @@ jobs:
         env:
           IMAGE: ${{ steps.check.outputs.image }}
         run: echo "### pushed \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ECR 에 올린 이미지를 Azure ACR 에 그대로 복사한다 (다시 빌드하지 않으므로 digest 가 같다)
+  # update-manifest 는 이 job 을 기다리지 않는다: Azure 장애로 실패해도 EKS 배포는 진행된다
+  copy-to-acr:
+    name: copy to ACR
+    needs: push
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10 # main 실행은 하나씩 돌아서, 여기서 오래 멈추면 다음 배포가 밀린다
+    permissions:
+      contents: read
+      id-token: write # AWS · Azure OIDC. 둘 다 main 브랜치만 신뢰한다
+    steps:
+      - id: aws
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_ACR_PUSH_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: copy image from ECR to ACR
+        env:
+          ECR_REGISTRY: ${{ steps.aws.outputs.aws-account-id }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+          ACR_REGISTRY: ${{ env.ACR_NAME }}.azurecr.io
+          TAG: ${{ needs.push.outputs.tag }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*" >&2; exit 1; }
+
+          # ACR 태그의 digest 를 출력한다. 태그가 없으면 빈 값
+          # "없음"은 404 + MANIFEST_UNKNOWN / NAME_UNKNOWN 뿐이다. 인증 · 네트워크 등 다른 오류는 모두 실패
+          acr_digest() {
+            local token status digest code
+            token=$(printf '%s' "$ACR_TOKEN" | curl -fsS --retry 3 --max-time 30 \
+              "https://$ACR_REGISTRY/oauth2/token" \
+              --data-urlencode grant_type=refresh_token \
+              --data-urlencode "service=$ACR_REGISTRY" \
+              --data-urlencode "scope=repository:$ECR_REPOSITORY:pull" \
+              --data-urlencode refresh_token@- | jq -er .access_token) \
+              || fail "ACR 토큰을 받지 못했습니다"
+            status=$(printf 'Authorization: Bearer %s' "$token" | curl -sS --retry 3 --max-time 30 \
+              -H @- \
+              -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+              -H 'Accept: application/vnd.oci.image.index.v1+json' \
+              -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+              -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+              -D "$RUNNER_TEMP/acr-headers" -o "$RUNNER_TEMP/acr-body" -w '%{http_code}' \
+              "https://$ACR_REGISTRY/v2/$ECR_REPOSITORY/manifests/$TAG") \
+              || fail "ACR 에 연결하지 못했습니다"
+            case "$status" in
+              200)
+                digest=$(tr -d '\r' < "$RUNNER_TEMP/acr-headers" \
+                  | awk 'tolower($1) == "docker-content-digest:" { print $2 }')
+                [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "ACR 응답에 digest 가 없습니다"
+                echo "$digest"
+                ;;
+              404)
+                code=$(jq -r '.errors[0].code // empty' "$RUNNER_TEMP/acr-body") || code=""
+                case "$code" in
+                  MANIFEST_UNKNOWN | NAME_UNKNOWN) ;;
+                  *) fail "ACR 이 예상하지 못한 404 를 반환했습니다 (code: ${code:-없음})" ;;
+                esac
+                ;;
+              *) fail "ACR 태그 조회에 실패했습니다 (HTTP $status)" ;;
+            esac
+          }
+
+          ECR_DIGEST=$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=$TAG" --query 'images[0].imageId.imageDigest' --output text)
+          [[ "$ECR_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "ECR 에 $ECR_REPOSITORY:$TAG 이미지가 없습니다"
+
+          # OIDC 로그인으로 받은 임시 토큰. 레지스트리 비밀번호나 키는 쓰지 않는다
+          ACR_TOKEN=$(az acr login --name "$ACR_NAME" --expose-token --query accessToken --output tsv)
+          echo "::add-mask::$ACR_TOKEN"
+
+          ACR_IMAGE="$ACR_REGISTRY/$ECR_REPOSITORY:$TAG"
+          # ACR 에는 태그 덮어쓰기 금지 설정이 없어서, 이미 있는 태그는 여기서 직접 막는다
+          ACR_DIGEST=$(acr_digest)
+          if [ -z "$ACR_DIGEST" ]; then
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+            printf '%s' "$ACR_TOKEN" | docker login \
+              --username 00000000-0000-0000-0000-000000000000 --password-stdin "$ACR_REGISTRY"
+            # --prefer-index=false: 기본값은 단일 manifest 를 새 index 로 감싸서 digest 가 달라진다
+            docker buildx imagetools create --prefer-index=false \
+              --tag "$ACR_IMAGE" "$ECR_REGISTRY/$ECR_REPOSITORY@$ECR_DIGEST"
+            ACR_DIGEST=$(acr_digest)
+            RESULT="copied"
+          else
+            RESULT="already exists"
+          fi
+
+          {
+            echo "### ACR: $RESULT \`$ACR_IMAGE\`"
+            echo "| registry | digest |"
+            echo "| --- | --- |"
+            echo "| ECR | \`$ECR_DIGEST\` |"
+            echo "| ACR | \`${ACR_DIGEST:-없음}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$ACR_DIGEST" = "$ECR_DIGEST" ] \
+            || fail "ECR 과 ACR 의 digest 가 다릅니다 (ECR $ECR_DIGEST, ACR ${ACR_DIGEST:-없음})"
 
   # 배포 저장소의 image.tag 를 바꾸면 ArgoCD 가 감지해서 rolling update 한다
   update-manifest:
