@@ -37,6 +37,7 @@ dependencies {
 	testImplementation 'org.testcontainers:testcontainers-mysql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	runtimeOnly 'com.mysql:mysql-connector-j'
+	runtimeOnly 'io.micrometer:micrometer-registry-prometheus'  // /actuator/prometheus
 	// EKS: RDS Proxy에 IAM 토큰으로 접속 (IRSA 자격 증명 사용, DB 비밀번호 불필요)
 	runtimeOnly 'software.amazon.jdbc:aws-advanced-jdbc-wrapper:4.6.0'
 	runtimeOnly 'software.amazon.awssdk:rds:2.59.1'  // IAM 인증 토큰 생성
