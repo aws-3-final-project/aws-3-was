@@ -10,7 +10,7 @@
 ```
 
 Envoy가 경로를 그대로 전달합니다. 브라우저는 같은 출처에서 상대 경로 `/api/...`로 요청합니다.
-WAS의 내부 상태 확인 경로는 `/actuator/health`입니다. Java 21, Spring Boot 4.1.1, Hibernate, MySQL 8.4를 사용합니다.
+WAS의 내부 상태 확인 경로는 `/actuator/health`, Prometheus 지표 경로는 `/actuator/prometheus`입니다. 둘 다 클러스터 안에서만 쓰며 Envoy는 WAS로 `/api/**`만 보냅니다. Java 21, Spring Boot 4.1.1, Hibernate, MySQL 8.4를 사용합니다.
 하나의 JAR 안에서 Router가 Facade를 호출하고, Facade가 여러 Service의 업무와 트랜잭션을 조합합니다.
 
 ## WEB 인증 연동
