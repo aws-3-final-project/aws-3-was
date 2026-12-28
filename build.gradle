@@ -49,6 +49,12 @@ tasks.named('jar') {
 	enabled = false
 }
 
+// Dockerfile 전용: 이미지 빌드에 필요한 JAR 를 미리 받아 Docker 레이어로 캐시한다 (테스트 의존성은 제외)
+tasks.register('resolveDependencies') {
+	def jars = files(configurations.compileClasspath, configurations.annotationProcessor, configurations.runtimeClasspath)
+	doLast { jars.files }
+}
+
 tasks.named('test') {
 	useJUnitPlatform()
 	// Spring Session's cleanup scheduler remains active when a cached context pauses Lettuce.
