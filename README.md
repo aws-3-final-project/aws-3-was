@@ -5,7 +5,7 @@
 ## WEB 요청 경로
 
 ```text
-브라우저 → NLB → Envoy Gateway ┬─ /api/** → WAS:8080 → RDS Proxy → MySQL
+브라우저 → NLB → Envoy Gateway ┬─ /api/** → WAS:8080 → RDS MySQL
                               └─ /       → WEB:8080 (Nginx + React)
 ```
 
@@ -152,7 +152,7 @@ EKS 배포 전에 모든 WAS Pod에 Redis 주소와 포트, TLS, 네임스페이
 
 기본값은 `spring.jpa.hibernate.ddl-auto=update`입니다. MySQL 8.4 데이터베이스와 접속 계정을 먼저 준비하세요. WAS가 시작할 때 Hibernate가 엔티티 매핑에 따라 누락된 테이블과 컬럼을 생성하고 필요한 스키마 변경을 시도합니다. DB 계정에 해당 DDL 권한이 필요합니다. 빈 DB에서는 SQL 파일을 미리 실행할 필요가 없습니다. 새 계정의 `users.session_version` 기본값은 0입니다.
 
-> **개발 DB 일회성 초기화** — `update` 설정에서 `vitapet.appointments.hospital_id`에 구버전 외래키 `FKeeih4i61q7xq9esuqp1xi6flp`가 남아 있으면 [LegacySchemaReset](src/main/java/org/springframework/samples/petclinic/config/LegacySchemaReset.java)이 기존 매핑 테이블을 검사합니다. 한 행이라도 있으면 삭제 전에 기동을 중단합니다. 모두 비어 있으면 Hibernate가 해당 테이블을 삭제하고 최신 매핑으로 재생성합니다. 검사와 삭제 사이에는 잠금이 없으므로 다른 쓰기를 중단하고 WAS 한 대만 기동하세요. 초기화 후 외래키가 `fk_appointments_hospital`로 바뀌면 다음 기동부터 기본 `update`를 사용합니다. 이 임시 코드는 개발 DB 전환 완료 후 제거하세요.
+> **개발 DB 일회성 초기화** — EKS와 AKS에서는 비활성화됩니다. 로컬 `update` 설정에서 `vitapet.appointments.hospital_id`에 구버전 외래키 `FKeeih4i61q7xq9esuqp1xi6flp`가 남아 있으면 [LegacySchemaReset](src/main/java/org/springframework/samples/petclinic/config/LegacySchemaReset.java)이 기존 매핑 테이블을 검사합니다. 한 행이라도 있으면 삭제 전에 기동을 중단합니다. 모두 비어 있으면 Hibernate가 해당 테이블을 삭제하고 최신 매핑으로 재생성합니다. 검사와 삭제 사이에는 잠금이 없으므로 다른 쓰기를 중단하고 WAS 한 대만 기동하세요. 초기화 후 외래키가 `fk_appointments_hospital`로 바뀌면 다음 기동부터 기본 `update`를 사용합니다. 이 임시 코드는 개발 DB 전환 완료 후 제거하세요.
 
 신규 테이블은 `VitaPetNamingStrategy`로 외래키와 UNIQUE 이름을 지정하고 `VitaPetTableMapping`으로 컬럼 순서와 `DEFAULT CHARSET=utf8mb4`를 지정합니다. 기존 테이블의 문자셋은 자동 변환하지 않습니다. 기준 SQL의 컬럼 순서를 변경할 때는 이 매핑도 함께 확인하세요.
 
@@ -165,9 +165,9 @@ EKS 배포 전에 모든 WAS Pod에 Redis 주소와 포트, TLS, 네임스페이
 ### 프로필별 연결 설정
 
 - **로컬**에서는 기본 프로필 `mysql`을 사용합니다. 로컬 데이터베이스 이름이 `vitapet`이면 `SPRING_DATASOURCE_URL=jdbc:mysql://localhost:3306/vitapet`을 지정하세요.
-- **EKS에서 `mysql`만 활성화**하면 `application-eks.properties`를 읽지 않습니다. Helm에서 `SPRING_DATASOURCE_DRIVER_CLASS_NAME=software.amazon.jdbc.Driver`, RDS Proxy IAM 접속용 `SPRING_DATASOURCE_URL`, DB 계정과 Redis TLS 설정을 주입하세요.
-- **EKS에서 `mysql,eks`를 활성화**하면 `DB_PROXY_ENDPOINT`와 `AWS_REGION`(기본 `ap-northeast-2`)으로 RDS Proxy의 `vitapet` DB에 연결합니다. `SPRING_DATASOURCE_URL`을 직접 주입하면 해당 URL이 우선합니다. `SPRING_DATA_REDIS_HOST`와 `VITAPET_SESSION_NAMESPACE`도 지정하세요.
-- 두 배포 방식 모두 실제 IAM 인증 대상 계정을 `SPRING_DATASOURCE_USERNAME`에 지정하고, 데이터 암호화 키와 전화번호 검색 키는 모든 Pod에 같은 Secret으로 주입하세요.
+- **EKS**에서는 `SPRING_PROFILES_ACTIVE=mysql,eks` 또는 `eks`를 지정합니다. `mysql` 단독으로는 클라우드 DB 설정이 적용되지 않습니다.
+- **AKS**에서는 `SPRING_PROFILES_ACTIVE=aks`를 지정합니다. 복원 후 스키마 검증만 수행합니다.
+- 두 클라우드의 접속 정보와 Secret 주입 방식은 아래 공통 설정을 따릅니다.
 
 | 환경 변수 | 용도 |
 |---|---|
@@ -185,6 +185,99 @@ EKS 배포 전에 모든 WAS Pod에 Redis 주소와 포트, TLS, 네임스페이
 ./gradlew bootRun
 curl -i http://localhost:8080/actuator/health
 ```
+
+### EKS 및 AKS의 MySQL 직접 연결
+
+두 환경 모두 MySQL 8.4의 `vitapet` 데이터베이스에 `vitapet` 계정과 비밀번호로 직접 연결합니다. External Secrets Operator(ESO)가 클라우드 인증과 원본 Secret 조회를 담당합니다. WAS는 Kubernetes Secret 볼륨의 JSON 파일만 읽습니다.
+
+| 배포 설정 | EKS | AKS |
+|---|---|---|
+| 원본 | AWS Secrets Manager의 RDS 관리형 Secret | Azure Key Vault의 DB Secret |
+| `SPRING_PROFILES_ACTIVE` | `mysql,eks` 또는 `eks` | `aks` |
+| `DB_HOST` | 서울 리전 RDS 인스턴스 주소 | Azure MySQL Flexible Server FQDN |
+| `DB_PORT` | `3306` | `3306` |
+| `DB_CREDENTIALS_FILE` | `/etc/secrets/db/credentials.json` | `/etc/secrets/db/credentials.json` |
+| `DB_POOL_MAX_SIZE` | 기본 5 | 기본 5 |
+| Hibernate DDL | `update` | `validate` |
+
+- EKS의 기존 Terraform 출력 `rds_address`는 `kdt6-aws3-final-prod-rds.c7mc024oe68s.ap-northeast-2.rds.amazonaws.com`입니다. 인스턴스 재생성 시 최신 주소를 사용하세요. AKS에는 해당 환경의 `*.mysql.database.azure.com` 주소를 지정합니다.
+- JDBC URL은 `jdbc:mysql://<DB_HOST>:3306/vitapet`입니다. Secret에 포함된 host, port, dbname 등은 무시합니다. Helm에서 기존 프록시 주소, 인증 플러그인, `DB_USERNAME`, `DB_PASSWORD` 및 `SPRING_DATASOURCE_*` 덮어쓰기를 제거합니다. 파일과 사용자명·비밀번호 환경변수를 함께 주입하면 기동이 중단됩니다.
+- 두 환경에서 DB 사설 DNS 조회와 TCP 3306 접근을 허용합니다. Connector/J의 `sslMode=VERIFY_IDENTITY`로 CA와 호스트명을 검증합니다. Dockerfile은 [서울 리전 RDS CA 번들](https://truststore.pki.rds.amazonaws.com/ap-northeast-2/ap-northeast-2-bundle.pem)의 공개 루트 3개를 기존 JVM cacerts에 추가합니다. 번들 갱신 시 `certs/ap-northeast-2-bundle.pem`과 Dockerfile의 개수 검사를 확인하고 재빌드하세요. 별도 trustStore를 사용하는 경우 Azure MySQL과 Redis의 신뢰 루트도 유지하세요.
+- EKS는 CRUD 권한과 스키마 변경에 필요한 CREATE, ALTER, INDEX, REFERENCES 권한을 확인합니다. DDL 변경은 백업 후 첫 Pod에서 확인하고 확장하세요. AKS는 복원된 DB를 검증하며 자동 초기화를 금지합니다. 개발용 강제 초기화는 양쪽에서 실행되지 않습니다. 관리형 관리자 계정을 WAS와 공유하는 경우 DB 접근 경로와 Secret 조회 권한을 제한하세요.
+
+#### aws-3-deploy 설정
+
+각 클러스터에서 기존 SecretStore와 원본 DB Secret을 연결합니다. 아래는 원본 값 자체가 JSON 문자열인 경우의 [ExternalSecret](https://external-secrets.io/latest/api/externalsecret/) 예시입니다. 실제 리소스 이름과 API 버전은 설치된 ESO에 맞추세요. 원본 JSON에서 `username`과 `password`는 각각 문자열이어야 합니다. 계정이 `vitapet`과 다르거나 비밀번호가 비어 있으면 연결을 거부합니다.
+
+```json
+{"username":"vitapet","password":"<Secret에서 동기화된 비밀번호>"}
+```
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: vitapet-db
+spec:
+  refreshPolicy: Periodic
+  refreshInterval: 1m
+  secretStoreRef:
+    name: <환경별-store>
+    kind: ClusterSecretStore
+  target:
+    name: vitapet-db
+  data:
+    - secretKey: credentials.json
+      remoteRef:
+        key: <환경별-원본-Secret-이름>
+```
+
+WAS와 같은 네임스페이스에 생성한 Secret에서 `credentials.json` 키 하나를 투영합니다. 다음은 Deployment의 `spec.template.spec`에 병합할 예시입니다. [Kubernetes Secret 볼륨](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod)의 자동 갱신을 위해 디렉터리를 통째로 마운트하고 `subPath` 및 immutable Secret은 사용하지 않습니다.
+
+```yaml
+securityContext:
+  fsGroup: 10001
+containers:
+  - name: was
+    env:
+      - name: SPRING_PROFILES_ACTIVE
+        value: "mysql,eks"  # Azure에서는 aks
+      - name: DB_HOST
+        value: "<환경별-DB-FQDN>"
+      - name: DB_PORT
+        value: "3306"
+      - name: DB_CREDENTIALS_FILE
+        value: /etc/secrets/db/credentials.json
+      - name: DB_POOL_MAX_SIZE
+        value: "5"
+    volumeMounts:
+      - name: db-credentials
+        mountPath: /etc/secrets/db
+        readOnly: true
+volumes:
+  - name: db-credentials
+    secret:
+      secretName: vitapet-db
+      defaultMode: 0440
+      items:
+        - key: credentials.json
+          path: credentials.json
+```
+
+#### 회전과 일시적 인증 실패
+
+- RDS 관리형 비밀번호의 프로젝트 회전 주기는 90일입니다. ESO의 동기화 간격은 별도로 설정합니다. 위 1분은 예시이며 kubelet의 볼륨 전파 지연도 있습니다. Azure는 해당 DB와 Key Vault 값이 일치해야 합니다. 두 클라우드 간 비밀번호 복제는 WAS가 수행하지 않습니다.
+- HikariCP는 새 물리 연결마다 현재 경로를 다시 열어 한 번에 한 버전의 JSON을 읽습니다. 기존 연결은 강제 종료하지 않습니다. 기본 최소 유휴 연결은 1개, 최대 수명은 5분, keepalive는 60초입니다. 롤링 배포 중 최대 Pod 수와 Pod당 최대 연결 수의 곱에 운영 여유분을 더해 DB 한도 안에서 조정하세요.
+- DB 변경 후 파일 반영 전에는 신규 인증이 실패할 수 있습니다. 풀이 연결 생성을 재시도하며, 5초 안에 사용할 연결이 없으면 요청은 실패할 수 있습니다. 새 파일이 반영되면 다음 연결 시도부터 재기동 없이 복구됩니다. 이미 실패한 쓰기 요청은 자동 재실행하지 않습니다.
+- 최초 기동 시 파일 누락, 잘못된 JSON 또는 DB 인증 실패는 배포를 막을 수 있습니다. 배포 전 ESO Ready 상태와 파일 읽기 권한을 확인하세요. 회전 시 ESO 동기화 시각, Pod별 파일 갱신, 실제 신규 DB 연결 및 readiness를 점검하세요. 기존 풀 연결만으로 readiness가 통과할 수 있습니다. 점검 중 Secret 원문과 비밀번호를 출력하지 마세요.
+
+### Azure DR 전환 (AKS)
+
+1. AWS 쓰기를 중단하고 Azure MySQL에 `vitapet`을 복원합니다. `VITAPET_ENCRYPTION_KEY`와 `VITAPET_PHONE_KEY`는 AWS와 같은 값을 유지합니다.
+2. `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PORT`, `SPRING_DATA_REDIS_PASSWORD`, `SPRING_DATA_REDIS_SSL_ENABLED`(기본 true), `VITAPET_SESSION_NAMESPACE`를 지정합니다. 전환마다 새 네임스페이스를 정해 모든 복제본에 동일하게 적용하고 Redis의 `notify-keyspace-events Egx`를 확인합니다.
+3. AKS에서는 `ddl-auto=validate`, `spring.sql.init.mode=never`를 유지합니다. 개발 DB 초기화를 제외하고 필수 UNIQUE 키 7개를 검증합니다. `MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE`는 생략하거나 `readinessState,db,redis`를 모두 포함하세요.
+4. `/actuator/health/readiness`, 기존 암호문 조회, 전화번호 검색, 재로그인, 예약 쓰기 및 신규 DB 연결을 확인한 후 트래픽을 전환합니다.
+5. AWS 복귀 시 Azure 쓰기를 먼저 중단합니다. 최신 데이터를 AWS에 복원하고 정합성과 복호화를 확인한 후 새 세션 네임스페이스로 AWS 서비스를 재개합니다. 전환과 복귀 시 재로그인이 필요합니다.
 
 ## Docker 이미지로 실행 (ECR)
 
@@ -219,8 +312,20 @@ curl -i http://localhost:8080/actuator/health
 docker logs -f petclinic-was
 ```
 
-- 로그는 한 줄에 JSON 하나(`timestamp`, `level`, `service`, `env`, `traceId`, `requestId` 등)로 출력됩니다.
-- 요청 헤더 `X-Trace-Id`를 보내면 그 값을, 없으면 새로 만든 값을 로그와 응답 헤더 `X-Trace-Id`·`X-Request-Id`에 남깁니다.
+### EKS 및 AKS 로그 수집
+
+`mysql,eks`와 `aks` 모두 기본 출력은 한 줄에 한 건의 JSON stdout입니다. Fluent Bit은 기존대로 컨테이너 stdout을 수집합니다. 두 환경에서는 Spring 배너를 끕니다. `local` 프로필은 개발용 텍스트 로그를 유지합니다.
+
+| 환경변수 | 기본값 | 동작 |
+|---|---|---|
+| `LOGS_ENABLED` | `false` | `true`일 때만 stdout과 함께 파일에도 기록합니다. |
+| `LOG_DIR` | `/logs` | 파일 기록을 켰을 때만 사용합니다. 파일명은 `app.log`입니다. |
+| `LOG_LEVEL` | `INFO` | 기본 로그 레벨입니다. |
+| `APP_ENV`, `POD_NAME` | `local`, `unknown` | JSON의 `env`, `pod` 필드에 사용합니다. |
+
+- 현재 Helm의 `logs.enabled=false`에서는 `LOGS_ENABLED`를 생략하거나 문자열 `"false"`로 설정하세요. EFS와 `/logs` 마운트가 필요 없습니다. Helm 값은 WAS가 직접 읽지 않습니다.
+- 파일 보관이 필요하면 `LOGS_ENABLED=true`와 함께 UID 10001이 쓸 수 있는 Pod별 디렉터리를 준비하세요. 파일은 일별 또는 50MB마다 회전하고 최대 7일, 합계 1GB까지 보관합니다. 같은 이벤트를 중복 수집하지 않도록 Fluent Bit의 수집 대상은 stdout으로 유지하세요.
+- 요청 처리 중 남기는 로그에는 MDC의 `traceId`, `requestId`가 포함됩니다. 요청 헤더 `X-Trace-Id`가 비어 있으면 새 값을 생성하고 응답의 `X-Trace-Id`와 `X-Request-Id`에 식별자를 반환합니다.
 
 ### 새 버전 올리기 (CI/CD)
 

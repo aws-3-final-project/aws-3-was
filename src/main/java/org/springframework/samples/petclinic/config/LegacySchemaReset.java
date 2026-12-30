@@ -7,11 +7,13 @@ import java.util.Set;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
+import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 // Temporary migration for the empty development schema. The new FK name disables it on restart.
 @Component
+@Profile("!aks & !eks")
 @ConditionalOnProperty(name = "spring.jpa.hibernate.ddl-auto", havingValue = "update")
 class LegacySchemaReset implements HibernatePropertiesCustomizer {
 	private static final List<String> TABLES = List.of("medical_records", "appointments", "visits", "vet_specialties",

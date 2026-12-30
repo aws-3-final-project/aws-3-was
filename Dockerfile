@@ -19,6 +19,14 @@ RUN apk upgrade --no-cache \
  && apk add --no-cache tzdata \
  && addgroup -S -g 10001 petclinic \
  && adduser -S -u 10001 -G petclinic petclinic
+# Append the three public RDS roots to the runtime JVM's existing trust store.
+COPY certs/ap-northeast-2-bundle.pem /tmp/rds.pem
+RUN set -eu; \
+    awk '/BEGIN CERTIFICATE/{n++} n {print > ("/tmp/rds-root-" n ".crt")} END {if (n != 3) exit 1}' /tmp/rds.pem; \
+    for i in 1 2 3; do \
+      keytool -importcert -noprompt -cacerts -storepass changeit -alias "rds-ap-northeast-2-$i" -file "/tmp/rds-root-$i.crt"; \
+    done; \
+    rm /tmp/rds.pem /tmp/rds-root-*.crt
 WORKDIR /app
 
 COPY --from=builder --chown=10001:10001 /build/extracted/dependencies/ ./
